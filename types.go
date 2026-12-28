@@ -6,7 +6,7 @@ import (
 	"runtime"
 	"strings"
 
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v3"
 )
 
 // TestPlan represents the full set of tests on a program.
@@ -18,6 +18,8 @@ type TestPlan struct {
 	Preconditions Preconditions     `yaml:"preconditions"`
 	Specs         map[string]Spec   `yaml:"specs"`
 	specOrder     []string
+	// basedir is the directory relative paths are resolved from; set by LoadFile.
+	basedir string
 }
 
 // UnmarshalYAML preserves the declaration order of specs from the YAML source

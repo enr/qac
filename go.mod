@@ -3,10 +3,9 @@ module github.com/enr/qac
 go 1.25.0
 
 require (
-	github.com/enr/go-files v0.3.0
-	github.com/enr/runcmd v0.6.1
-	github.com/mitchellh/go-homedir v1.1.0
-	gopkg.in/yaml.v3 v3.0.1
+	github.com/enr/go-files v0.4.0
+	github.com/enr/runcmd v0.7.0
+	go.yaml.in/yaml/v3 v3.0.6
 )
 
 require (

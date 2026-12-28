@@ -1,0 +1,19 @@
+specs:
+  hello:
+    tags: [fast]
+    command:
+      cli: echo hello
+    expectations:
+      status:
+        equals_to: 0
+      output:
+        stdout:
+          equals_to: hello
+  bye:
+    tags: [slow]
+    command:
+      cli: echo bye
+    expectations:
+      output:
+        stdout:
+          equals_to: bye

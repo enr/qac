@@ -1,0 +1,4 @@
+specs:
+  a:
+    comand:
+      cli: echo typo

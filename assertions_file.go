@@ -51,14 +51,7 @@ func (a *FileAssertion) verify(context planContext) AssertionResult {
 			result.addErrorf(`file not found %s`, other)
 			return result
 		}
-		errs := []error{}
-		if isBinary(actualPath) {
-			errs = verifyFilesEqualHash(actualPath, other)
-		} else {
-			errs = verifyFilesEqualText(actualPath, other)
-		}
-		result.addErrors(errs)
-
+		result.addErrors(verifyFilesEqual(actualPath, other))
 	}
 	if a.TextEqualsTo != "" {
 		exp, err := resolvePath(a.TextEqualsTo, context)
@@ -154,23 +147,17 @@ func verifyFilesEqualHash(actualPath string, other string) []error {
 }
 
 func verifyFilesEqualText(actualPath string, exp string) []error {
-	filelines := []string{}
-	if err := files.EachLine(actualPath, func(line string) error {
-		filelines = append(filelines, line)
-		return nil
-	}); err != nil {
+	filelines, err := readLines(actualPath)
+	if err != nil {
 		return []error{asInfraError(fmt.Errorf("reading %q: %w", actualPath, err))}
 	}
-	expectedlines := []string{}
-	if err := files.EachLine(exp, func(line string) error {
-		expectedlines = append(expectedlines, line)
-		return nil
-	}); err != nil {
+	expectedlines, err := readLines(exp)
+	if err != nil {
 		return []error{asInfraError(fmt.Errorf("reading %q: %w", exp, err))}
 	}
 	errs := []error{}
 	if len(filelines) != len(expectedlines) {
-		errs = append(errs, fmt.Errorf("EachLine(%s), expected %d lines but got %d", actualPath, len(expectedlines), len(filelines)))
+		errs = append(errs, fmt.Errorf("file %s: expected %d lines but got %d", actualPath, len(expectedlines), len(filelines)))
 	}
 	for index, actual := range filelines {
 		if len(expectedlines) <= index {
@@ -183,6 +170,23 @@ func verifyFilesEqualText(actualPath string, exp string) []error {
 		}
 	}
 	return errs
+}
+
+// readLines returns the lines of a file without their terminators (LF or CRLF),
+// with no limit on the line length.
+func readLines(path string) ([]string, error) {
+	content, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	if len(content) == 0 {
+		return nil, nil
+	}
+	lines := strings.Split(strings.TrimSuffix(string(content), "\n"), "\n")
+	for i, line := range lines {
+		lines[i] = strings.TrimSuffix(line, "\r")
+	}
+	return lines, nil
 }
 
 func hash(fullpath string) (string, error) {

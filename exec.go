@@ -96,8 +96,21 @@ func (e *runcmdExecutor) executeDirect(c Command, timeout time.Duration) executi
 		cmd.Stdin = io.Reader(nil)
 	}
 
+	if timeout > 0 {
+		// Killing only the direct child would leave its descendants alive and
+		// holding the output pipes, so Run would block until they exit.
+		configureTreeKill(cmd)
+		// Safety net for descendants that escaped the kill but keep the pipes open.
+		cmd.WaitDelay = timeout
+	}
+
 	runErr := cmd.Run()
 	timedOut := errors.Is(ctx.Err(), context.DeadlineExceeded)
+	if timedOut && cmd.Process != nil {
+		// The direct child may have exited before the deadline leaving
+		// background processes behind.
+		_ = killTree(cmd)
+	}
 
 	exitCode := 0
 	if runErr != nil {

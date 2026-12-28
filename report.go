@@ -2,6 +2,8 @@ package qac
 
 import (
 	"fmt"
+	"io"
+	"os"
 	"testing"
 	"time"
 )
@@ -345,12 +347,20 @@ func (r *testLogsReporter) Publish(report *TestExecutionReport) error {
 
 // NewConsoleReporter returns a Reporter implementation writing to the stdout.
 func NewConsoleReporter() Reporter {
-	return &consoleReporter{}
+	return NewWriterReporter(os.Stdout)
 }
 
-type consoleReporter struct{}
+// NewWriterReporter returns a Reporter implementation writing to w, in the same
+// format as NewConsoleReporter.
+func NewWriterReporter(w io.Writer) Reporter {
+	return &writerReporter{w: w}
+}
 
-func (r *consoleReporter) Publish(report *TestExecutionReport) error {
+type writerReporter struct {
+	w io.Writer
+}
+
+func (r *writerReporter) Publish(report *TestExecutionReport) error {
 	for _, block := range report.Blocks() {
 		label := block.Phase()
 		if block.Index() > 0 {
@@ -358,23 +368,23 @@ func (r *consoleReporter) Publish(report *TestExecutionReport) error {
 		}
 		status := blockStatus(block)
 		if block.Duration() > 0 {
-			fmt.Printf("%-40s (%s) %s\n", label, block.Duration().Round(time.Millisecond), status)
+			fmt.Fprintf(r.w, "%-40s (%s) %s\n", label, block.Duration().Round(time.Millisecond), status)
 		} else {
-			fmt.Printf("%-40s %s\n", label, status)
+			fmt.Fprintf(r.w, "%-40s %s\n", label, status)
 		}
 		for _, entry := range block.Entries() {
 			switch entry.Kind() {
 			case ErrorType:
-				fmt.Printf("  | KO %s\n", entry.Description())
+				fmt.Fprintf(r.w, "  | KO %s\n", entry.Description())
 				for i, err := range entry.Errors() {
-					fmt.Printf("      %d. %s\n", i+1, err.Error())
+					fmt.Fprintf(r.w, "      %d. %s\n", i+1, err.Error())
 				}
 			case SkippedType:
-				fmt.Printf("  | SKIP %s\n", entry.Description())
+				fmt.Fprintf(r.w, "  | SKIP %s\n", entry.Description())
 			case InfoType:
-				fmt.Printf("  | INFO %s\n", entry.Description())
+				fmt.Fprintf(r.w, "  | INFO %s\n", entry.Description())
 			case TimedOutType:
-				fmt.Printf("  | TIMEOUT %s\n", entry.Description())
+				fmt.Fprintf(r.w, "  | TIMEOUT %s\n", entry.Description())
 			}
 		}
 	}
