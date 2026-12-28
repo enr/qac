@@ -4,6 +4,7 @@ package qac
 
 import (
 	"testing"
+	"time"
 )
 
 func TestTimeoutKillsHangingCommand(t *testing.T) {
@@ -117,5 +118,26 @@ func TestLauncher_EnvOverridesParentEnvironment(t *testing.T) {
 	res := NewLauncher().Execute(TestPlan{Specs: map[string]Spec{"env-override": spec}})
 	if errs := res.AllErrors(); len(errs) != 0 {
 		t.Errorf("expected 0 errors, got: %v", errs)
+	}
+}
+
+func TestTimeoutKillsProcessTree(t *testing.T) {
+	for name, cli := range map[string]string{
+		"child of the shell":   "sleep 30; echo done",
+		"background of a pipe": "sleep 30 | cat",
+		"shell already exited": "sleep 30 &",
+	} {
+		t.Run(name, func(t *testing.T) {
+			start := time.Now()
+			report := NewLauncher().Execute(NewPlan().
+				Spec("slow", NewSpec().Command(Command{Cli: cli, Timeout: "200ms"})).
+				Build())
+			if elapsed := time.Since(start); elapsed > 5*time.Second {
+				t.Errorf("command not stopped by the timeout: took %s", elapsed)
+			}
+			if !report.Blocks()[0].TimedOut() {
+				t.Errorf("expected a timeout, got %v", report.AllErrors())
+			}
+		})
 	}
 }

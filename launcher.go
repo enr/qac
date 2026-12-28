@@ -36,20 +36,32 @@ type Launcher struct {
 	executor executor
 }
 
+// LoadFile reads the YAML test plan at path, resolving variables and includes,
+// without running it. The returned plan can be passed to Execute, DryRun and
+// ListSpecs; relative paths are resolved from the directory containing the file.
+func LoadFile(path string) (TestPlan, error) {
+	absPath, err := filepath.Abs(path)
+	if err != nil {
+		return TestPlan{}, fmt.Errorf("resolving path %q: %w", path, err)
+	}
+	plan, err := loadPlanFile(absPath, make(map[string]bool))
+	if err != nil {
+		return TestPlan{}, fmt.Errorf("parsing test plan %q: %w", path, err)
+	}
+	plan.basedir = filepath.Dir(absPath)
+	return plan, nil
+}
+
 // ExecuteFile loads a test plan from path and runs it.
 // Returns a non-nil error when the file cannot be read or parsed; spec-level
 // failures are recorded in the report and do not cause an error return.
 func (l *Launcher) ExecuteFile(path string, opts ...RunOption) (*TestExecutionReport, error) {
 	cfg := applyOptions(opts)
-	absPath, err := filepath.Abs(path)
+	plan, err := LoadFile(path)
 	if err != nil {
-		return nil, fmt.Errorf("resolving path %q: %w", path, err)
+		return nil, err
 	}
-	plan, err := loadPlanFile(absPath, make(map[string]bool))
-	if err != nil {
-		return nil, fmt.Errorf("parsing test plan %q: %w", path, err)
-	}
-	context := planContext{basedir: filepath.Dir(absPath)}
+	context := planContext{basedir: plan.basedir}
 	return l.execute(plan, context, cfg), nil
 }
 
@@ -101,6 +113,9 @@ func (l *Launcher) Execute(plan TestPlan, opts ...RunOption) *TestExecutionRepor
 	if err != nil {
 		report.addEntryAsError("load", asInfraError(fmt.Errorf("getting working directory: %w", err)))
 		return report
+	}
+	if plan.basedir != "" {
+		basedir = plan.basedir
 	}
 	context := planContext{basedir: basedir}
 	return l.execute(plan, context, cfg)
@@ -341,6 +356,9 @@ func (l *Launcher) executeSpec(context planContext, report *TestExecutionReport)
 	// Spec setup: run before the command; stop (but not teardown) on first failure.
 	if len(spec.Setup) > 0 {
 		if !l.runCommands(spec.Setup, phase+" setup", context, report, true) {
+			// The details are in the setup block: mark the spec itself as failed so
+			// that retries, FailFast and FailedSpecs take it into account.
+			report.addEntryAsError(phase, asInfraError(fmt.Errorf("setup failed, command not executed")))
 			return
 		}
 	}

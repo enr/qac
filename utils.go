@@ -2,11 +2,9 @@ package qac
 
 import (
 	"fmt"
-	"path"
+	"os"
 	"path/filepath"
 	"strings"
-
-	"github.com/mitchellh/go-homedir"
 )
 
 func resolvePath(declared string, context planContext) (string, error) {
@@ -15,15 +13,15 @@ func resolvePath(declared string, context planContext) (string, error) {
 		return bd, nil
 	}
 	if strings.HasPrefix(declared, "~") {
-		home, err := homedir.Dir()
+		home, err := os.UserHomeDir()
 		if err != nil {
 			return "", fmt.Errorf("expanding home in path %q: %w", declared, err)
 		}
 		relpath := strings.TrimPrefix(declared, "~")
-		return filepath.FromSlash(path.Join(home, relpath)), nil
+		return filepath.Join(home, filepath.FromSlash(relpath)), nil
 	}
 	dec := filepath.FromSlash(declared)
-	if path.IsAbs(dec) {
+	if filepath.IsAbs(dec) {
 		return dec, nil
 	}
 	j := filepath.Join(bd, dec)
