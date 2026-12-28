@@ -1,0 +1,51 @@
+# qac testing itself: QAC_BIN is the binary built by TestEndToEnd.
+preconditions:
+  fs:
+    - file: ${env.QAC_BIN}
+specs:
+  help:
+    command:
+      exe: ${env.QAC_BIN}
+      args: [--help]
+    expectations:
+      status:
+        equals_to: 0
+      output:
+        stdout:
+          contains_all: ["Usage:", "Options:"]
+        stderr:
+          is_empty: true
+  success:
+    command:
+      exe: ${env.QAC_BIN}
+      args: [ok.yaml]
+    expectations:
+      status:
+        equals_to: 0
+      output:
+        stdout:
+          contains_all: ["2/2 specs passed"]
+        stderr:
+          is_empty: true
+  failure:
+    command:
+      exe: ${env.QAC_BIN}
+      args: [check, ko.yaml]
+    expectations:
+      status:
+        equals_to: 2
+      output:
+        stdout:
+          contains_all: ["KO", "1/2 specs passed"]
+        stderr:
+          contains_all: ["plan ko.yaml failed"]
+  unknown-option:
+    command:
+      exe: ${env.QAC_BIN}
+      args: [--nope]
+    expectations:
+      status:
+        equals_to: 1
+      output:
+        stderr:
+          contains_all: ["-nope"]

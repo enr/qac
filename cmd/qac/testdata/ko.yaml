@@ -1,0 +1,12 @@
+specs:
+  wrong:
+    tags: [wrong]
+    command:
+      cli: echo hello
+    expectations:
+      output:
+        stdout:
+          equals_to: something else
+  after:
+    command:
+      cli: echo after

@@ -5,7 +5,8 @@
 [![PkgGoDev](https://pkg.go.dev/badge/github.com/enr/qac)](https://pkg.go.dev/github.com/enr/qac)
 [![Go Report Card](https://goreportcard.com/badge/github.com/enr/qac)](https://goreportcard.com/report/github.com/enr/qac)
 
-`qac` is a Go library to test _end to end_ command line tools.
+`qac` tests _end to end_ command line tools. It is both a Go library, to run test
+plans inside `go test`, and a [command](#command-line).
 
 A test plan is written in YAML format.
 
@@ -114,6 +115,32 @@ plan := qac.NewPlan().
 qac.NewLauncher().ExecuteT(t, plan)
 ```
 
+## Command line
+
+```
+go install github.com/enr/qac/cmd/qac@latest
+qac path/to/plan.yaml
+```
+
+Several plans can be run at once, and options can be placed before or after the
+files.
+
+| Option | Description |
+|---|---|
+| `--tags a,b` | Run only the specs with at least one of the tags |
+| `--skip-tags a,b` | Skip the specs with at least one of the tags |
+| `--fail-fast` | Stop a plan after its first failed spec |
+| `--dry-run` | Validate the plans without executing any command |
+| `--list` | Print the names of the specs that would run |
+| `-q`, `--quiet` | Print only the errors |
+| `-D`, `--debug` | Print the full output in error messages |
+| `-v`, `--version` | Print the version |
+
+The exit status is `0` on success, `1` on wrong usage or invalid plan and `2`
+when at least one plan failed.
+
+The command was previously published as [qac-cli](https://github.com/enr/qac-cli).
+
 ## YAML plan reference
 
 ### Top-level structure
@@ -184,8 +211,9 @@ command:
 
 Maximum wall-clock time to wait for the command. Accepts any duration string
 understood by Go's `time.ParseDuration` (e.g. `"30s"`, `"1m30s"`, `"500ms"`).
-When the timeout expires the spec is recorded as `TIMEOUT` and the command's
-output is not checked.
+When the timeout expires the command is killed together with the processes it
+started, the spec is recorded as `TIMEOUT` and the command's output is not
+checked.
 
 ```yaml
 command:
@@ -263,7 +291,7 @@ Specs can have their own `preconditions` block with the same syntax.
 Commands listed under `setup` run before specs (or before a single spec); those
 under `teardown` run after. Teardown always runs, even if setup or specs fail.
 Plan-level setup stops the plan on first failure; spec-level setup stops that
-spec only.
+spec only, which is reported as failed.
 
 ```yaml
 setup:
@@ -511,7 +539,7 @@ type Reporter interface {
 }
 ```
 
-Two built-in implementations are provided.
+These built-in implementations are provided.
 
 ### NewTestLogsReporter(t)
 
@@ -543,7 +571,8 @@ Example output (with `-v` or on failure):
 
 ### NewConsoleReporter()
 
-Writes the same format to stdout via `fmt.Printf`. Use it in standalone
+Writes the same format to stdout (`NewWriterReporter(w)` writes it to any
+`io.Writer`). Use it in standalone
 programs or scripts that run qac outside of `go test`.
 
 ```go
@@ -585,6 +614,7 @@ All options work with `Execute`, `ExecuteFile`, `ExecuteT`, `ExecuteFileT`,
 |---|---|
 | `Execute(plan, opts...)` | Run a `TestPlan` built in Go |
 | `ExecuteFile(path, opts...)` | Load and run a YAML plan file |
+| `qac.LoadFile(path)` | Load a YAML plan file without running it, for use with the methods taking a plan |
 | `ExecuteT(t, plan, opts...)` | Like `Execute`; calls `t.Errorf` on failures |
 | `ExecuteFileT(t, path, opts...)` | Like `ExecuteFile`; calls `t.Fatalf` on load errors |
 | `DryRun(plan, opts...)` | Validate structure and report what would run, without executing any commands |

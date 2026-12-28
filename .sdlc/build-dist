@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+
+# Builds the zip packages of the qac command for all the supported platforms.
+
+set -e
+
+TOOL_SOURCE="${BASH_SOURCE[0]}"
+while [ -h "$TOOL_SOURCE" ]; do TOOL_SOURCE="$(readlink "$TOOL_SOURCE")"; done
+SDLC_DIR="$(cd -P "$(dirname "$TOOL_SOURCE")" && pwd)"
+PRJ_HOME="$(cd -P "$(dirname "$SDLC_DIR")" && pwd)"
+
+source "${SDLC_DIR}/config"
+
+hash zip 2>/dev/null || {
+  echo "missing zip executable"
+  exit 1
+}
+
+dist_dir="${PRJ_HOME}/dist"
+rm -rf "$dist_dir"
+mkdir -p "$dist_dir"
+
+for platform in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 windows/arm64; do
+  target_goos="${platform%/*}"
+  target_goarch="${platform#*/}"
+  name="qac-${APP_VERSION}_${target_goos}_${target_goarch}"
+  ext=''
+  [[ "$target_goos" = 'windows' ]] && ext='.exe'
+  echo "building ${name}"
+  (
+    cd "$PRJ_HOME"
+    CGO_ENABLED=0 GOOS="$target_goos" GOARCH="$target_goarch" go build -trimpath \
+      -ldflags "-s -X main.version=${APP_VERSION}" \
+      -o "${dist_dir}/${name}/qac${ext}" ./cmd/qac
+  )
+  (cd "$dist_dir" && zip -qr "${name}.zip" "$name" && rm -r "$name")
+done
