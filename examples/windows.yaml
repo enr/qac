@@ -18,7 +18,8 @@ specs:
         equals_to: 0
       output:
         stdout:
-          contains: file
+          contains_all:
+            - file
         stderr:
           is_empty: true
       fs:

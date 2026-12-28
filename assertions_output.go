@@ -21,6 +21,9 @@ func (a *OutputAssertion) verify(context planContext) AssertionResult {
 	if shouldBeEmpty && out != "" {
 		result.addErrorf("%s: expected empty but got\n%s", a.id, snippet(out))
 	}
+	if a.IsEmpty != nil && !*a.IsEmpty && out == "" {
+		result.addErrorf("%s: expected some output but it is empty", a.id)
+	}
 	if !a.verifyEquals(out, context, &result) {
 		return result
 	}

@@ -210,7 +210,8 @@ command:
 #### timeout
 
 Maximum wall-clock time to wait for the command. Accepts any duration string
-understood by Go's `time.ParseDuration` (e.g. `"30s"`, `"1m30s"`, `"500ms"`).
+understood by Go's `time.ParseDuration` (e.g. `"30s"`, `"1m30s"`, `"500ms"`);
+an invalid value is a configuration error and the command is not executed.
 When the timeout expires the command is killed together with the processes it
 started, the spec is recorded as `TIMEOUT` and the command's output is not
 checked.
@@ -266,6 +267,28 @@ expectations:
       ext:
         windows: .exe
 ```
+
+### Output assertions
+
+`expectations.output` accepts these checks for both `stdout` and `stderr`. The
+output is trimmed before it is checked.
+
+| Field | The output must |
+|---|---|
+| `equals_to` | Equal the string; `""` requires an empty output |
+| `equals_to_file` | Equal the content of the file |
+| `starts_with`, `ends_with` | Start or end with the string |
+| `is_empty` | Be empty (`true`) or not empty (`false`) |
+| `contains_all`, `contains_any`, `contains_none` | Contain all, at least one or none of the strings |
+| `contains_line` | Have a line equal to the string |
+| `line_count`, `line_count_gte` | Have exactly, or at least, this number of lines, counting blank lines in between |
+| `matches`, `not_matches` | Contain, or not contain, a match of the regular expression; use `^` and `$` to match the entire output |
+
+### Status assertions
+
+`expectations.status` accepts `equals_to`, `greater_than` and `less_than`. A
+command that cannot be started, for example because the executable does not
+exist, always fails the spec, whatever the expected status.
 
 ### Preconditions
 
@@ -407,16 +430,30 @@ specs:
 ```
 
 Merge semantics:
-- `vars`: included vars are defaults; base vars override.
+- `vars`: included vars are defaults; base vars override. The resulting values
+  are used in all the files. When several included files define the same
+  variable, the first one wins.
 - `preconditions`: included checks run first.
 - `setup`: included commands run first.
 - `teardown`: included commands run last.
 - `specs`: included specs not already in base are appended.
+- Files are merged in the order of the `include` list; a file included more than
+  once is merged only the first time.
+
+The paths in the `include` list are relative to the file containing it. All the
+other relative paths, also those in included files, are resolved from the
+directory of the plan being run.
 
 ### Variables
 
 Define plan-level variables under `vars` and reference them with `${name}`.
-Environment variables are available as `${env.NAME}`.
+Environment variables are available as `${env.NAME}`. Variables can refer to
+other variables and can be used for any value, numbers included; their content is
+never interpreted as YAML. A placeholder matching no variable is left unchanged,
+so that shell parameters can be used in `cli`.
+
+Variables also work in plans built in Go, with `Vars` or the `Var` method of the
+builder.
 
 ```yaml
 vars:

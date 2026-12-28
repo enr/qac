@@ -1,6 +1,7 @@
 package qac
 
 import (
+	"errors"
 	"testing"
 )
 
@@ -12,16 +13,11 @@ func TestFileSystemAssertionFactory_BothFileAndDirectory(t *testing.T) {
 	}
 }
 
-func TestFileSystemAssertionFactory_NeitherSet_ReturnsDirectory(t *testing.T) {
-	// When neither file nor directory is set the factory falls through to the
-	// directory branch and returns a DirectoryAssertion with an empty path.
-	a := &FileSystemAssertion{}
-	result, err := a.actualAssertion(planContext{})
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if _, ok := result.(*DirectoryAssertion); !ok {
-		t.Errorf("expected *DirectoryAssertion, got %T", result)
+func TestFileSystemAssertionFactory_NeitherSet_IsConfigError(t *testing.T) {
+	_, err := (&FileSystemAssertion{}).actualAssertion(planContext{basedir: "."})
+	var qe *Error
+	if !errors.As(err, &qe) || qe.Kind != KindConfiguration {
+		t.Errorf("expected a configuration error, got %v", err)
 	}
 }
 

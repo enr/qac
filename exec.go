@@ -23,7 +23,10 @@ type executionResult struct {
 	execution string
 	err       error
 	timedOut  bool
-	duration  time.Duration
+	// notStarted is true when the process could not be created, e.g. because
+	// the executable does not exist: exitCode is then meaningless.
+	notStarted bool
+	duration   time.Duration
 }
 
 // The actual command executor used from launcher.
@@ -46,13 +49,15 @@ func (e *runcmdExecutor) execute(c Command) executionResult {
 	}
 	command := e.toRuncmd(c)
 	res := command.Run()
+	var exitErr *exec.ExitError
 	return executionResult{
-		success:   res.Success(),
-		exitCode:  res.ExitStatus(),
-		stdout:    res.Stdout().String(),
-		stderr:    res.Stderr().String(),
-		err:       res.Error(),
-		execution: command.FullCommand(),
+		success:    res.Success(),
+		exitCode:   res.ExitStatus(),
+		stdout:     res.Stdout().String(),
+		stderr:     res.Stderr().String(),
+		err:        res.Error(),
+		execution:  command.FullCommand(),
+		notStarted: res.Error() != nil && !errors.As(res.Error(), &exitErr),
 	}
 }
 
@@ -70,7 +75,7 @@ func (e *runcmdExecutor) executeDirect(c Command, timeout time.Duration) executi
 
 	fullCmd, cmd, err := e.buildExecCmd(ctx, c)
 	if err != nil {
-		return executionResult{exitCode: -1, err: err}
+		return executionResult{exitCode: -1, err: err, notStarted: true}
 	}
 
 	var stdout, stderr bytes.Buffer
@@ -88,7 +93,7 @@ func (e *runcmdExecutor) executeDirect(c Command, timeout time.Duration) executi
 	} else if c.StdinFile != "" {
 		f, openErr := os.Open(c.StdinFile)
 		if openErr != nil {
-			return executionResult{exitCode: -1, err: fmt.Errorf("opening stdin_file %q: %w", c.StdinFile, openErr)}
+			return executionResult{exitCode: -1, err: fmt.Errorf("opening stdin_file %q: %w", c.StdinFile, openErr), notStarted: true}
 		}
 		defer f.Close()
 		cmd.Stdin = f
@@ -125,13 +130,14 @@ func (e *runcmdExecutor) executeDirect(c Command, timeout time.Duration) executi
 	}
 
 	return executionResult{
-		success:   runErr == nil,
-		exitCode:  exitCode,
-		stdout:    stdout.String(),
-		stderr:    stderr.String(),
-		err:       runErr,
-		execution: fullCmd,
-		timedOut:  timedOut,
+		success:    runErr == nil,
+		exitCode:   exitCode,
+		stdout:     stdout.String(),
+		stderr:     stderr.String(),
+		err:        runErr,
+		execution:  fullCmd,
+		timedOut:   timedOut,
+		notStarted: runErr != nil && cmd.Process == nil,
 	}
 }
 

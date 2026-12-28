@@ -72,7 +72,7 @@ func (a *DirectoryAssertion) verify(context planContext) AssertionResult {
 			}
 		}
 	}
-	if len(a.ContainsExactly) > 0 {
+	if a.ContainsExactly != nil {
 		a.verifyContainsExactly(actualPath, files, &result)
 	}
 	if len(a.ContainsAny) > 0 {
