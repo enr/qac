@@ -41,6 +41,10 @@ func (a *FileAssertion) verify(context planContext) AssertionResult {
 	if !shouldExist {
 		return result
 	}
+	if files.IsDir(actualPath) {
+		result.addErrorf("file %s is a directory", actualPath)
+		return result
+	}
 	if a.EqualsTo != "" {
 		other, err := resolvePath(a.EqualsTo, context)
 		if err != nil {

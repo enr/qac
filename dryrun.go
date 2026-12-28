@@ -3,6 +3,8 @@ package qac
 import (
 	"fmt"
 	"os"
+	"regexp"
+	"sort"
 	"strings"
 	"time"
 )
@@ -14,6 +16,7 @@ import (
 // entries just as they do in Execute.
 func (l *Launcher) DryRun(plan TestPlan, opts ...RunOption) *TestExecutionReport {
 	cfg := applyOptions(opts)
+	plan = expandPlan(plan)
 	report := &TestExecutionReport{}
 	basedir, err := os.Getwd()
 	if err != nil {
@@ -38,12 +41,7 @@ func (l *Launcher) dryRunPlan(plan TestPlan, basedir string, cfg runConfig) *Tes
 		}
 	}
 
-	order := plan.specOrder
-	if len(order) == 0 {
-		for key := range plan.Specs {
-			order = append(order, key)
-		}
-	}
+	order := plan.executionOrder()
 	numSpecs := len(order)
 	for i, key := range order {
 		spec, ok := plan.Specs[key]
@@ -93,6 +91,14 @@ func (l *Launcher) dryRunPlan(plan TestPlan, basedir string, cfg runConfig) *Tes
 			}
 		}
 
+		if errs := validateExpectations(spec.Expectations); len(errs) > 0 {
+			for _, err := range errs {
+				report.addEntryAsError(phase, asConfigError(err))
+			}
+			report.closeBlock(phase, 0)
+			continue
+		}
+
 		// Spec is structurally valid: report what would be executed.
 		report.addEntryInfo(phase, fmt.Sprintf("would execute: %s", commandSummary(spec.Command)))
 		report.closeBlock(phase, 0)
@@ -105,12 +111,8 @@ func (l *Launcher) dryRunPlan(plan TestPlan, basedir string, cfg runConfig) *Tes
 // would actually run are included; already-skipped specs are omitted.
 func (l *Launcher) ListSpecs(plan TestPlan, opts ...RunOption) []string {
 	cfg := applyOptions(opts)
-	order := plan.specOrder
-	if len(order) == 0 {
-		for key := range plan.Specs {
-			order = append(order, key)
-		}
-	}
+	plan = expandPlan(plan)
+	order := plan.executionOrder()
 	result := make([]string, 0, len(order))
 	for _, key := range order {
 		spec, ok := plan.Specs[key]
@@ -126,7 +128,7 @@ func (l *Launcher) ListSpecs(plan TestPlan, opts ...RunOption) []string {
 	return result
 }
 
-// validateCommand returns an error if the command has a configuration conflict.
+// validateCommand returns an error if the command has an invalid configuration.
 func validateCommand(cmd Command) error {
 	if cmd.Cli != "" && cmd.Exe != "" {
 		return fmt.Errorf("cli and exe are mutually exclusive")
@@ -134,7 +136,64 @@ func validateCommand(cmd Command) error {
 	if cmd.Stdin != "" && cmd.StdinFile != "" {
 		return fmt.Errorf("stdin and stdin_file are mutually exclusive")
 	}
+	if cmd.Timeout != "" {
+		d, err := time.ParseDuration(cmd.Timeout)
+		if err != nil {
+			return fmt.Errorf("invalid timeout %q: %w", cmd.Timeout, err)
+		}
+		if d < 0 {
+			return fmt.Errorf("invalid timeout %q: negative duration", cmd.Timeout)
+		}
+	}
 	return nil
+}
+
+// validateExpectations returns the errors that do not depend on the command execution.
+func validateExpectations(e Expectations) []error {
+	var errs []error
+	for _, d := range []struct{ name, value string }{
+		{"max", e.DurationAssertion.Max},
+		{"min", e.DurationAssertion.Min},
+	} {
+		if d.value == "" {
+			continue
+		}
+		if _, err := time.ParseDuration(d.value); err != nil {
+			errs = append(errs, fmt.Errorf("invalid duration in %s %q: %w", d.name, d.value, err))
+		}
+	}
+	regexps := []struct{ name, value string }{
+		{"stdout: invalid regex in matches", e.OutputAssertions.Stdout.Matches},
+		{"stdout: invalid regex in not_matches", e.OutputAssertions.Stdout.NotMatches},
+		{"stderr: invalid regex in matches", e.OutputAssertions.Stderr.Matches},
+		{"stderr: invalid regex in not_matches", e.OutputAssertions.Stderr.NotMatches},
+	}
+	for _, f := range e.FileSystemAssertions {
+		if _, err := f.actualAssertion(planContext{}); err != nil {
+			errs = append(errs, err)
+		}
+		regexps = append(regexps, struct{ name, value string }{"invalid regex in contains_matching", f.ContainsMatching})
+	}
+	for _, r := range regexps {
+		if _, err := regexp.Compile(r.value); err != nil {
+			errs = append(errs, fmt.Errorf("%s %q: %w", r.name, r.value, err))
+		}
+	}
+	return errs
+}
+
+// executionOrder returns the names of the specs in declaration order, or sorted
+// by name when the plan has been built from a plain map.
+func (tp TestPlan) executionOrder() []string {
+	if len(tp.specOrder) > 0 {
+		return tp.specOrder
+	}
+	order := make([]string, 0, len(tp.Specs))
+	for key := range tp.Specs {
+		order = append(order, key)
+	}
+	sort.Strings(order)
+	return order
 }
 
 // commandSummary returns a short human-readable description of the command.

@@ -118,7 +118,7 @@ func (l *Launcher) Execute(plan TestPlan, opts ...RunOption) *TestExecutionRepor
 		basedir = plan.basedir
 	}
 	context := planContext{basedir: basedir}
-	return l.execute(plan, context, cfg)
+	return l.execute(expandPlan(plan), context, cfg)
 }
 
 func (l *Launcher) execute(plan TestPlan, context planContext, cfg runConfig) *TestExecutionReport {
@@ -143,12 +143,7 @@ func (l *Launcher) execute(plan TestPlan, context planContext, cfg runConfig) *T
 		}
 	}
 
-	order := plan.specOrder
-	if len(order) == 0 {
-		for key := range plan.Specs {
-			order = append(order, key)
-		}
-	}
+	order := plan.executionOrder()
 	numSpecs := len(order)
 	for i, key := range order {
 		spec := plan.Specs[key]
@@ -180,16 +175,8 @@ func (l *Launcher) execute(plan TestPlan, context planContext, cfg runConfig) *T
 func (l *Launcher) runCommands(commands []Command, phase string, ctx planContext, report *TestExecutionReport, stopOnFailure bool) bool {
 	allOk := true
 	for _, cmd := range commands {
-		if cmd.Cli != "" && cmd.Exe != "" {
-			report.addEntryAsError(phase, asConfigError(fmt.Errorf("cli and exe are mutually exclusive")))
-			allOk = false
-			if stopOnFailure {
-				return false
-			}
-			continue
-		}
-		if cmd.Stdin != "" && cmd.StdinFile != "" {
-			report.addEntryAsError(phase, asConfigError(fmt.Errorf("stdin and stdin_file are mutually exclusive")))
+		if err := validateCommand(cmd); err != nil {
+			report.addEntryAsError(phase, asConfigError(err))
 			allOk = false
 			if stopOnFailure {
 				return false
@@ -235,6 +222,9 @@ func (l *Launcher) runCommands(commands []Command, phase string, ctx planContext
 			}
 		} else if !result.success {
 			msg := fmt.Sprintf("command failed (exit %d): %s", result.exitCode, result.execution)
+			if result.notStarted {
+				msg = fmt.Sprintf("command not started: %v", result.err)
+			}
 			if s := strings.TrimSpace(result.stderr); s != "" {
 				msg += "\nstderr: " + s
 			}
@@ -363,12 +353,8 @@ func (l *Launcher) executeSpec(context planContext, report *TestExecutionReport)
 		}
 	}
 	command := spec.Command
-	if command.Cli != "" && command.Exe != "" {
-		report.addEntryAsError(phase, asConfigError(fmt.Errorf("cli and exe are mutually exclusive")))
-		return
-	}
-	if command.Stdin != "" && command.StdinFile != "" {
-		report.addEntryAsError(phase, asConfigError(fmt.Errorf("stdin and stdin_file are mutually exclusive")))
+	if err := validateCommand(command); err != nil {
+		report.addEntryAsError(phase, asConfigError(err))
 		return
 	}
 	if command.StdinFile != "" {

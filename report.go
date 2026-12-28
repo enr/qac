@@ -289,7 +289,7 @@ func (r *TestExecutionReport) Summary() string {
 // to fail a Go test when a qac plan has errors:
 //
 //	report.FailWith(t)
-func (r *TestExecutionReport) FailWith(t *testing.T) {
+func (r *TestExecutionReport) FailWith(t testing.TB) {
 	t.Helper()
 	for _, block := range r.blocks {
 		for _, entry := range block.Entries() {
@@ -306,12 +306,12 @@ type Reporter interface {
 }
 
 // NewTestLogsReporter returns a Reporter implementation using the testing log.
-func NewTestLogsReporter(t *testing.T) Reporter {
+func NewTestLogsReporter(t testing.TB) Reporter {
 	return &testLogsReporter{t: t}
 }
 
 type testLogsReporter struct {
-	t *testing.T
+	t testing.TB
 }
 
 func (r *testLogsReporter) Publish(report *TestExecutionReport) error {

@@ -1,7 +1,6 @@
 package qac
 
 import (
-	"bytes"
 	"fmt"
 	"runtime"
 	"strings"
@@ -20,77 +19,67 @@ type TestPlan struct {
 	specOrder     []string
 	// basedir is the directory relative paths are resolved from; set by LoadFile.
 	basedir string
+	// expanded is true when placeholders have already been replaced.
+	expanded bool
 }
 
 // UnmarshalYAML preserves the declaration order of specs from the YAML source
-// and rejects unknown fields.
+// and rejects unknown fields and duplicate specs.
 func (tp *TestPlan) UnmarshalYAML(value *yaml.Node) error {
 	if value.Kind != yaml.MappingNode {
 		return fmt.Errorf("line %d: expected mapping for plan", value.Line)
 	}
-	known := map[string]bool{"include": true, "preconditions": true, "specs": true, "vars": true, "setup": true, "teardown": true}
-	for i := 0; i < len(value.Content)-1; i += 2 {
-		k := value.Content[i].Value
-		if !known[k] {
-			return fmt.Errorf("line %d: unknown field %q in plan", value.Content[i].Line, k)
-		}
+	fields := map[string]interface{}{
+		"include":       &tp.Include,
+		"vars":          &tp.Vars,
+		"setup":         &tp.Setup,
+		"teardown":      &tp.Teardown,
+		"preconditions": &tp.Preconditions,
 	}
+	seen := map[string]bool{}
 	for i := 0; i < len(value.Content)-1; i += 2 {
-		keyNode := value.Content[i]
-		valNode := value.Content[i+1]
-		switch keyNode.Value {
-		case "include":
-			if err := strictDecodeNode(valNode, &tp.Include); err != nil {
+		keyNode, valNode := value.Content[i], value.Content[i+1]
+		key := keyNode.Value
+		if seen[key] {
+			return fmt.Errorf("line %d: field %q already defined in plan", keyNode.Line, key)
+		}
+		seen[key] = true
+		if key == "specs" {
+			if err := tp.decodeSpecs(valNode); err != nil {
 				return err
 			}
-		case "vars":
-			if err := strictDecodeNode(valNode, &tp.Vars); err != nil {
-				return err
-			}
-		case "setup":
-			if err := strictDecodeNode(valNode, &tp.Setup); err != nil {
-				return err
-			}
-		case "teardown":
-			if err := strictDecodeNode(valNode, &tp.Teardown); err != nil {
-				return err
-			}
-		case "preconditions":
-			if err := strictDecodeNode(valNode, &tp.Preconditions); err != nil {
-				return err
-			}
-		case "specs":
-			if valNode.Kind != yaml.MappingNode {
-				return fmt.Errorf("line %d: specs must be a mapping", valNode.Line)
-			}
-			tp.Specs = make(map[string]Spec, len(valNode.Content)/2)
-			for j := 0; j < len(valNode.Content)-1; j += 2 {
-				specKeyNode := valNode.Content[j]
-				specValNode := valNode.Content[j+1]
-				key := specKeyNode.Value
-				var spec Spec
-				if err := strictDecodeNode(specValNode, &spec); err != nil {
-					return fmt.Errorf("spec %q: %w", key, err)
-				}
-				tp.Specs[key] = spec
-				tp.specOrder = append(tp.specOrder, key)
-			}
+			continue
+		}
+		field, ok := fields[key]
+		if !ok {
+			return fmt.Errorf("line %d: unknown field %q in plan", keyNode.Line, key)
+		}
+		if err := strictDecodeNode(valNode, field); err != nil {
+			return err
 		}
 	}
 	return nil
 }
 
-// strictDecodeNode decodes a YAML node into v, rejecting unknown fields.
-func strictDecodeNode(node *yaml.Node, v interface{}) error {
-	var buf bytes.Buffer
-	enc := yaml.NewEncoder(&buf)
-	if err := enc.Encode(node); err != nil {
-		return err
+func (tp *TestPlan) decodeSpecs(node *yaml.Node) error {
+	if node.Kind != yaml.MappingNode {
+		return fmt.Errorf("line %d: specs must be a mapping", node.Line)
 	}
-	enc.Close()
-	dec := yaml.NewDecoder(&buf)
-	dec.KnownFields(true)
-	return dec.Decode(v)
+	tp.Specs = make(map[string]Spec, len(node.Content)/2)
+	for i := 0; i < len(node.Content)-1; i += 2 {
+		keyNode := node.Content[i]
+		key := keyNode.Value
+		if _, exists := tp.Specs[key]; exists {
+			return fmt.Errorf("line %d: spec %q already defined", keyNode.Line, key)
+		}
+		var spec Spec
+		if err := strictDecodeNode(node.Content[i+1], &spec); err != nil {
+			return fmt.Errorf("spec %q: %w", key, err)
+		}
+		tp.Specs[key] = spec
+		tp.specOrder = append(tp.specOrder, key)
+	}
+	return nil
 }
 
 // SkipCondition holds the conditions under which a spec is skipped.
@@ -243,27 +232,51 @@ type StatusAssertion struct {
 // OutputAssertion is an assertion on the output of a command: namely standard output and standard error.
 type OutputAssertion struct {
 	// to identify as "stdout" or "stderr"
-	id           string
+	id string
+	// EqualsTo requires the trimmed output to equal the given string. In Go the
+	// empty string means no check: use IsEmpty to require an empty output. In
+	// YAML an explicit empty string is the same as is_empty: true.
 	EqualsTo     string `yaml:"equals_to"`
 	EqualsToFile string `yaml:"equals_to_file"`
 	// output is trimmed
 	StartsWith string `yaml:"starts_with"`
 	// output is trimmed
-	EndsWith     string   `yaml:"ends_with"`
+	EndsWith string `yaml:"ends_with"`
+	// IsEmpty requires the trimmed output to be empty (true) or not empty (false).
 	IsEmpty      *bool    `yaml:"is_empty"`
 	ContainsAny  []string `yaml:"contains_any"`
 	ContainsAll  []string `yaml:"contains_all"`
 	ContainsNone []string `yaml:"contains_none"`
 	// ContainsLine requires at least one line to equal the given string exactly (after trimming).
 	ContainsLine string `yaml:"contains_line"`
-	// LineCount requires the output to have exactly N non-empty lines.
+	// LineCount requires the trimmed output to have exactly N lines, counting blank lines in between.
 	LineCount *int `yaml:"line_count"`
-	// LineCountGte requires the output to have at least N non-empty lines.
+	// LineCountGte requires the trimmed output to have at least N lines, counting blank lines in between.
 	LineCountGte *int `yaml:"line_count_gte"`
-	// Matches requires the entire trimmed output to match the regular expression.
+	// Matches requires the trimmed output to contain a match of the regular
+	// expression; use ^ and $ to match the entire output.
 	Matches string `yaml:"matches"`
-	// NotMatches requires the entire trimmed output NOT to match the regular expression.
+	// NotMatches requires the trimmed output to contain no match of the regular expression.
 	NotMatches string `yaml:"not_matches"`
+}
+
+// UnmarshalYAML makes an explicit empty equals_to require an empty output.
+func (a *OutputAssertion) UnmarshalYAML(value *yaml.Node) error {
+	type plain OutputAssertion
+	if err := value.Decode((*plain)(a)); err != nil {
+		return err
+	}
+	for i := 0; i < len(value.Content)-1; i += 2 {
+		v := resolveAlias(value.Content[i+1])
+		if value.Content[i].Value != "equals_to" || v.ShortTag() == "!!null" || strings.TrimSpace(v.Value) != "" {
+			continue
+		}
+		if a.IsEmpty != nil && !*a.IsEmpty {
+			return fmt.Errorf("line %d: empty equals_to conflicts with is_empty: false", v.Line)
+		}
+		a.IsEmpty = Bool(true)
+	}
+	return nil
 }
 
 // OutputAssertions is the aggregate of stdout and stderr assertions.

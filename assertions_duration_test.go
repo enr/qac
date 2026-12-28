@@ -140,7 +140,7 @@ func TestLauncher_DurationMax_Fail(t *testing.T) {
 		Command: Command{Exe: "true"},
 		Expectations: Expectations{
 			StatusAssertion:   StatusAssertion{EqualsTo: &zero},
-			DurationAssertion: DurationAssertion{Max: "0s"}, // always fails
+			DurationAssertion: DurationAssertion{Max: "-1ns"}, // always fails, even with a coarse clock
 		},
 	}
 	res := sut.Execute(TestPlan{Specs: map[string]Spec{"s": spec}})

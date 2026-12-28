@@ -8,9 +8,12 @@ func (a *FileSystemAssertion) actualAssertion(context planContext) (assertion, e
 	if fa && da {
 		return nil, asConfigError(fmt.Errorf("invalid file system assertion: file %s directory %s", a.File, a.Directory))
 	}
+	if !fa && !da {
+		return nil, asConfigError(fmt.Errorf("invalid file system assertion: missing file or directory"))
+	}
 	shouldExists := a.Exists == nil || *a.Exists
 	if fa {
-		if len(a.ContainsExactly) > 0 {
+		if a.ContainsExactly != nil {
 			return nil, asConfigError(fmt.Errorf("field contains_exactly is not valid for file assertion %q", a.File))
 		}
 		return &FileAssertion{
@@ -23,6 +26,9 @@ func (a *FileSystemAssertion) actualAssertion(context planContext) (assertion, e
 			TextEqualsTo:     a.TextEqualsTo,
 			ContainsMatching: a.ContainsMatching,
 		}, nil
+	}
+	if a.Extension.isSet() {
+		return nil, asConfigError(fmt.Errorf("field ext is not valid for directory assertion %q", a.Directory))
 	}
 	if a.TextEqualsTo != "" {
 		return nil, asConfigError(fmt.Errorf("field text_equals_to is not valid for directory assertion %q", a.Directory))

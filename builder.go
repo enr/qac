@@ -1,5 +1,10 @@
 package qac
 
+import (
+	"fmt"
+	"strings"
+)
+
 // OutputMatcher is a function that configures an OutputAssertion.
 // Use the constructor functions (Contains, Equals, Empty, etc.) to create matchers.
 type OutputMatcher func(*OutputAssertion)
@@ -41,8 +46,18 @@ func NotContains(substrings ...string) OutputMatcher {
 
 // Equals requires the output to equal the given string exactly (after trimming).
 func Equals(s string) OutputMatcher {
+	if strings.TrimSpace(s) == "" {
+		return Empty()
+	}
 	return func(a *OutputAssertion) {
 		a.EqualsTo = s
+	}
+}
+
+// NotEmpty requires some output.
+func NotEmpty() OutputMatcher {
+	return func(a *OutputAssertion) {
+		a.IsEmpty = Bool(false)
 	}
 }
 
@@ -68,28 +83,29 @@ func EndsWith(suffix string) OutputMatcher {
 	}
 }
 
-// Matches requires the entire trimmed output to match the given regular expression.
+// Matches requires the trimmed output to contain a match of the given regular
+// expression; use ^ and $ to match the entire output.
 func Matches(re string) OutputMatcher {
 	return func(a *OutputAssertion) {
 		a.Matches = re
 	}
 }
 
-// NotMatches requires the entire trimmed output NOT to match the given regular expression.
+// NotMatches requires the trimmed output to contain no match of the given regular expression.
 func NotMatches(re string) OutputMatcher {
 	return func(a *OutputAssertion) {
 		a.NotMatches = re
 	}
 }
 
-// HasLineCount requires the output to have exactly n non-empty lines.
+// HasLineCount requires the output to have exactly n lines, counting blank lines in between.
 func HasLineCount(n int) OutputMatcher {
 	return func(a *OutputAssertion) {
 		a.LineCount = &n
 	}
 }
 
-// HasLineCountAtLeast requires the output to have at least n non-empty lines.
+// HasLineCountAtLeast requires the output to have at least n lines, counting blank lines in between.
 func HasLineCountAtLeast(n int) OutputMatcher {
 	return func(a *OutputAssertion) {
 		a.LineCountGte = &n
@@ -216,7 +232,7 @@ func NewPlan() *PlanBuilder {
 	}}
 }
 
-// Var sets a plan-level variable.
+// Var sets a plan-level variable, available as ${key} in the other fields of the plan.
 func (b *PlanBuilder) Var(key, value string) *PlanBuilder {
 	if b.plan.Vars == nil {
 		b.plan.Vars = make(map[string]string)
@@ -239,7 +255,7 @@ func (b *PlanBuilder) Teardown(cmds ...Command) *PlanBuilder {
 
 // Spec adds a spec to the plan under the given name.
 // The spec argument may be a *SpecBuilder (Build() is called automatically)
-// or a Spec value directly.
+// or a Spec value directly; any other type panics. A spec with the same name is replaced.
 func (b *PlanBuilder) Spec(name string, spec interface{}) *PlanBuilder {
 	var s Spec
 	switch v := spec.(type) {
@@ -247,9 +263,13 @@ func (b *PlanBuilder) Spec(name string, spec interface{}) *PlanBuilder {
 		s = v.Build()
 	case Spec:
 		s = v
+	default:
+		panic(fmt.Sprintf("qac: spec %q must be a *SpecBuilder or a Spec, got %T", name, spec))
+	}
+	if _, exists := b.plan.Specs[name]; !exists {
+		b.plan.specOrder = append(b.plan.specOrder, name)
 	}
 	b.plan.Specs[name] = s
-	b.plan.specOrder = append(b.plan.specOrder, name)
 	return b
 }
 

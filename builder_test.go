@@ -330,7 +330,7 @@ func TestBuilderIntegration_FailingSpec(t *testing.T) {
 func TestBuilderIntegration_MultipleMatchers(t *testing.T) {
 	plan := NewPlan().
 		Spec("multi", NewSpec().
-			Command(ShellCmd("printf 'line1\nline2\nline3\n'")).
+			Command(ShellCmd("echo line1&& echo line2&& echo line3")).
 			ExpectStatus(0).
 			ExpectStdout(
 				Contains("line1"),

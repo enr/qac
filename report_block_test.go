@@ -36,8 +36,16 @@ func TestBlockIndexAndTotal(t *testing.T) {
 	}
 }
 
+// slowExecutor takes longer than the resolution of the system clock.
+type slowExecutor struct{}
+
+func (slowExecutor) execute(Command) executionResult {
+	time.Sleep(30 * time.Millisecond)
+	return executionResult{success: true}
+}
+
 func TestBlockDurationIsSet(t *testing.T) {
-	launcher := newLauncher(&fixedValueExecutor{exitCode: 0})
+	launcher := newLauncher(slowExecutor{})
 	report := launcher.Execute(twoSpecPlan)
 
 	for _, b := range report.Blocks() {

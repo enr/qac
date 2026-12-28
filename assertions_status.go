@@ -10,6 +10,11 @@ func (a *StatusAssertion) verify(context planContext) AssertionResult {
 	}
 	commandErrorIsAcceptable := false
 	commandResult := context.commandResult
+	if commandResult.notStarted {
+		// There is no exit code to check.
+		result.addInfraError(fmt.Errorf("command not started: %w", commandResult.err))
+		return result
+	}
 	if a.GreaterThan != nil {
 		if commandResult.exitCode <= *a.GreaterThan {
 			result.addErrorf(`exit code expected GT %d got %d`, *a.GreaterThan, commandResult.exitCode)
