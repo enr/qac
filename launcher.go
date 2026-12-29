@@ -1,6 +1,7 @@
 package qac
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -15,6 +16,19 @@ type planContext struct {
 	basedir       string
 	commandResult executionResult
 	currentSpec   Spec
+	// ctx is nil when the execution cannot be interrupted.
+	ctx context.Context
+}
+
+// interrupted returns whether the execution has been cancelled.
+func (c planContext) interrupted() bool {
+	return c.ctx != nil && c.ctx.Err() != nil
+}
+
+// uninterruptible returns the context to use for teardowns.
+func (c planContext) uninterruptible() planContext {
+	c.ctx = nil
+	return c
 }
 
 // useful for tests
@@ -31,9 +45,17 @@ func NewLauncher() *Launcher {
 	}
 }
 
-// Launcher checks the results respect expectations.
+// Launcher checks the results respect expectations. The zero value is ready to use.
 type Launcher struct {
 	executor executor
+}
+
+func (l *Launcher) run(cmd Command, ctx planContext) executionResult {
+	cmd.ctx = ctx.ctx
+	if l.executor == nil {
+		return (&runcmdExecutor{}).execute(cmd)
+	}
+	return l.executor.execute(cmd)
 }
 
 // LoadFile reads the YAML test plan at path, resolving variables and includes,
@@ -123,10 +145,13 @@ func (l *Launcher) Execute(plan TestPlan, opts ...RunOption) *TestExecutionRepor
 
 func (l *Launcher) execute(plan TestPlan, context planContext, cfg runConfig) *TestExecutionReport {
 	report := &TestExecutionReport{}
+	if cfg.ctx.Done() != nil {
+		context.ctx = cfg.ctx
+	}
 
 	// Plan teardown always runs at the end, even if preconditions, setup or specs fail.
 	if len(plan.Teardown) > 0 {
-		defer l.runCommands(plan.Teardown, "teardown", context, report, false)
+		defer l.runCommands(plan.Teardown, "teardown", context.uninterruptible(), report, false)
 	}
 
 	preconditions := plan.Preconditions
@@ -146,6 +171,9 @@ func (l *Launcher) execute(plan TestPlan, context planContext, cfg runConfig) *T
 	order := plan.executionOrder()
 	numSpecs := len(order)
 	for i, key := range order {
+		if context.interrupted() {
+			break
+		}
 		spec := plan.Specs[key]
 		spec.id = key
 		phase := specPhase(spec)
@@ -162,9 +190,12 @@ func (l *Launcher) execute(plan TestPlan, context planContext, cfg runConfig) *T
 		report.closeBlock(phase, time.Since(start))
 		if cfg.failFast && !skipped {
 			if b, ok := report.blockIndex[phase]; ok && b.Failed() {
-				return report
+				break
 			}
 		}
+	}
+	if context.interrupted() {
+		report.addEntryAsError("interrupted", asInfraError(fmt.Errorf("execution interrupted: %w", context.ctx.Err())))
 	}
 	return report
 }
@@ -213,7 +244,7 @@ func (l *Launcher) runCommands(commands []Command, phase string, ctx planContext
 			continue
 		}
 		cmd.WorkingDir = wd
-		result := l.executor.execute(cmd)
+		result := l.run(cmd, ctx)
 		if result.timedOut {
 			report.addEntryTimedOut(phase, cmd.Timeout)
 			allOk = false
@@ -277,7 +308,7 @@ func (l *Launcher) executeSpecWithRetries(ctx planContext, report *TestExecution
 		if b, ok := tmp.blockIndex[phase]; ok {
 			failed = b.Failed()
 		}
-		isLast := attempt == maxAttempts
+		isLast := attempt == maxAttempts || ctx.interrupted()
 
 		if !failed || isLast {
 			for _, b := range tmp.Blocks() {
@@ -293,8 +324,20 @@ func (l *Launcher) executeSpecWithRetries(ctx planContext, report *TestExecution
 
 		report.addEntryInfo(phase, fmt.Sprintf("attempt %d of %d failed, retrying...", attempt, maxAttempts))
 		if retryDelay > 0 {
-			time.Sleep(retryDelay)
+			sleep(ctx, retryDelay)
 		}
+	}
+}
+
+// sleep waits for d or until the execution is interrupted.
+func sleep(ctx planContext, d time.Duration) {
+	var done <-chan struct{}
+	if ctx.ctx != nil {
+		done = ctx.ctx.Done()
+	}
+	select {
+	case <-time.After(d):
+	case <-done:
 	}
 }
 
@@ -318,7 +361,7 @@ func (l *Launcher) verifyPreconditions(preconditions Preconditions, context plan
 			report.addEntryAsAssertionResult(phase, result)
 		} else {
 			for _, e := range result.Errors() {
-				report.addEntryAsError(phase, fmt.Errorf("precondition failed: %s", e.Error()))
+				report.addEntryAsError(phase, fmt.Errorf("precondition failed: %w", e))
 			}
 			failed++
 		}
@@ -341,7 +384,7 @@ func (l *Launcher) executeSpec(context planContext, report *TestExecutionReport)
 	}
 	// Spec teardown always runs from this point on, even if setup or the command fail.
 	if len(spec.Teardown) > 0 {
-		defer l.runCommands(spec.Teardown, phase+" teardown", context, report, false)
+		defer l.runCommands(spec.Teardown, phase+" teardown", context.uninterruptible(), report, false)
 	}
 	// Spec setup: run before the command; stop (but not teardown) on first failure.
 	if len(spec.Setup) > 0 {
@@ -376,7 +419,7 @@ func (l *Launcher) executeSpec(context planContext, report *TestExecutionReport)
 	}
 	command.WorkingDir = wd
 	cmdStart := time.Now()
-	context.commandResult = l.executor.execute(command)
+	context.commandResult = l.run(command, context)
 	context.commandResult.duration = time.Since(cmdStart)
 	if context.commandResult.timedOut {
 		report.addEntryTimedOut(phase, command.Timeout)

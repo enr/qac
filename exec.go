@@ -44,7 +44,7 @@ func (e *runcmdExecutor) execute(c Command) executionResult {
 			timeout = d
 		}
 	}
-	if timeout > 0 || c.Stdin != "" || c.StdinFile != "" {
+	if timeout > 0 || c.ctx != nil || c.Stdin != "" || c.StdinFile != "" {
 		return e.executeDirect(c, timeout)
 	}
 	command := e.toRuncmd(c)
@@ -64,12 +64,16 @@ func (e *runcmdExecutor) execute(c Command) executionResult {
 // executeDirect runs a command via exec.Cmd, supporting optional timeout and stdin.
 // timeout == 0 means no timeout.
 func (e *runcmdExecutor) executeDirect(c Command, timeout time.Duration) executionResult {
+	parent := c.ctx
+	if parent == nil {
+		parent = context.Background()
+	}
 	var ctx context.Context
 	var cancel context.CancelFunc
 	if timeout > 0 {
-		ctx, cancel = context.WithTimeout(context.Background(), timeout)
+		ctx, cancel = context.WithTimeout(parent, timeout)
 	} else {
-		ctx, cancel = context.WithCancel(context.Background())
+		ctx, cancel = context.WithCancel(parent)
 	}
 	defer cancel()
 
@@ -107,11 +111,18 @@ func (e *runcmdExecutor) executeDirect(c Command, timeout time.Duration) executi
 		configureTreeKill(cmd)
 		// Safety net for descendants that escaped the kill but keep the pipes open.
 		cmd.WaitDelay = timeout
+	} else {
+		cmd.Cancel = func() error {
+			// Do not wait for descendants holding the output pipes. This is set only
+			// on interruption: normally a command can leave them open for a while.
+			cmd.WaitDelay = time.Second
+			return cmd.Process.Kill()
+		}
 	}
 
 	runErr := cmd.Run()
-	timedOut := errors.Is(ctx.Err(), context.DeadlineExceeded)
-	if timedOut && cmd.Process != nil {
+	timedOut := parent.Err() == nil && errors.Is(ctx.Err(), context.DeadlineExceeded)
+	if timeout > 0 && ctx.Err() != nil && cmd.Process != nil {
 		// The direct child may have exited before the deadline leaving
 		// background processes behind.
 		_ = killTree(cmd)
@@ -158,18 +169,13 @@ func (e *runcmdExecutor) buildExecCmd(ctx context.Context, c Command) (string, *
 
 	var fullCmd string
 	if exe == "" {
-		shell := os.Getenv("SHELL")
-		if shell == "" {
-			if runtime.GOOS == "windows" {
-				shell = "cmd"
-			} else {
+		shell := "cmd"
+		args = []string{"/C", c.Cli}
+		if runtime.GOOS != "windows" {
+			args[0] = "-c"
+			if shell = os.Getenv("SHELL"); shell == "" {
 				shell = "/bin/sh"
 			}
-		}
-		if runtime.GOOS == "windows" {
-			args = []string{"/C", c.Cli}
-		} else {
-			args = []string{"-c", c.Cli}
 		}
 		exe = shell
 		fullCmd = c.Cli

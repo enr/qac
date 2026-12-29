@@ -12,7 +12,7 @@ func resolvePath(declared string, context planContext) (string, error) {
 	if declared == "" {
 		return bd, nil
 	}
-	if strings.HasPrefix(declared, "~") {
+	if declared == "~" || strings.HasPrefix(filepath.ToSlash(declared), "~/") {
 		home, err := os.UserHomeDir()
 		if err != nil {
 			return "", fmt.Errorf("expanding home in path %q: %w", declared, err)

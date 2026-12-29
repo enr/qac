@@ -32,10 +32,6 @@ type ReportEntry struct {
 	errors      []error
 }
 
-func (r *ReportEntry) addError(err error) {
-	r.errors = append(r.errors, err)
-}
-
 // Description is the textual representation of a report entry.
 func (r *ReportEntry) Description() string {
 	return r.description
@@ -161,10 +157,6 @@ type TestExecutionReport struct {
 	blockIndex map[string]*ReportBlock
 }
 
-func (r *TestExecutionReport) addEntryAsErrorString(phase string, message string) {
-	r.addEntryAsError(phase, fmt.Errorf("%s", message))
-}
-
 func (r *TestExecutionReport) addEntryAsError(phase string, err error) {
 	entry := newReportEntryFromError(err)
 	r.addEntry(phase, entry)
@@ -238,9 +230,7 @@ func (r *TestExecutionReport) AllErrors() []error {
 	errors := []error{}
 	for _, block := range r.Blocks() {
 		for _, entry := range block.Entries() {
-			for _, err := range entry.Errors() {
-				errors = append(errors, err)
-			}
+			errors = append(errors, entry.Errors()...)
 		}
 	}
 	return errors

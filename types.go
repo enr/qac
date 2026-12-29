@@ -1,6 +1,7 @@
 package qac
 
 import (
+	"context"
 	"fmt"
 	"runtime"
 	"strings"
@@ -212,6 +213,8 @@ type Command struct {
 	Stdin string `yaml:"stdin"`
 	// StdinFile is a path to a file whose contents are piped to standard input.
 	StdinFile string `yaml:"stdin_file"`
+	// ctx interrupts the command when cancelled; set by the launcher.
+	ctx context.Context
 }
 
 func (c Command) String() string {

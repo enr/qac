@@ -137,7 +137,11 @@ files.
 | `-v`, `--version` | Print the version |
 
 The exit status is `0` on success, `1` on wrong usage or invalid plan and `2`
-when at least one plan failed.
+when at least one plan failed. A plan without specs, or a tag that matches no
+spec in any plan, is an error.
+
+On Ctrl-C the running command is killed, the teardowns are executed and the exit
+status is `130`; a second Ctrl-C exits immediately.
 
 The command was previously published as [qac-cli](https://github.com/enr/qac-cli).
 
@@ -271,7 +275,7 @@ expectations:
 ### Output assertions
 
 `expectations.output` accepts these checks for both `stdout` and `stderr`. The
-output is trimmed before it is checked.
+output is trimmed before it is checked, and CRLF line endings are converted to LF.
 
 | Field | The output must |
 |---|---|
@@ -280,7 +284,7 @@ output is trimmed before it is checked.
 | `starts_with`, `ends_with` | Start or end with the string |
 | `is_empty` | Be empty (`true`) or not empty (`false`) |
 | `contains_all`, `contains_any`, `contains_none` | Contain all, at least one or none of the strings |
-| `contains_line` | Have a line equal to the string |
+| `contains_line` | Have a line equal to the string, ignoring leading and trailing spaces |
 | `line_count`, `line_count_gte` | Have exactly, or at least, this number of lines, counting blank lines in between |
 | `matches`, `not_matches` | Contain, or not contain, a match of the regular expression; use `^` and `$` to match the entire output |
 
@@ -288,7 +292,8 @@ output is trimmed before it is checked.
 
 `expectations.status` accepts `equals_to`, `greater_than` and `less_than`. A
 command that cannot be started, for example because the executable does not
-exist, always fails the spec, whatever the expected status.
+exist, always fails the spec, whatever the expected status. A command terminated
+by a signal does not satisfy `less_than`.
 
 ### Preconditions
 
@@ -641,6 +646,7 @@ func (r *jsonReporter) Publish(report *qac.TestExecutionReport) error {
 | `WithTags(tags...)` | Run only specs that have at least one of the given tags |
 | `SkipTags(tags...)` | Skip specs that have at least one of the given tags |
 | `FailFast()` | Stop after the first spec failure |
+| `WithContext(ctx)` | Stop when `ctx` is cancelled: the running command is killed, teardowns still run |
 
 All options work with `Execute`, `ExecuteFile`, `ExecuteT`, `ExecuteFileT`,
 `DryRun`, and `ListSpecs`.
@@ -664,6 +670,10 @@ without executing commands or touching the filesystem. Useful to verify tag
 filters and configuration before a real run.
 
 ```go
+plan, err := qac.LoadFile("plan.yaml")
+if err != nil {
+  t.Fatal(err)
+}
 report := launcher.DryRun(plan, qac.WithTags("fast"))
 for _, block := range report.Blocks() {
   for _, entry := range block.Entries() {

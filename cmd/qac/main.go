@@ -2,13 +2,17 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"runtime/debug"
+	"slices"
 	"strings"
+	"syscall"
 
 	"github.com/enr/qac"
 )
@@ -19,6 +23,8 @@ const (
 	exitError
 	// exitPlanFailed means at least one plan was executed and failed.
 	exitPlanFailed
+	// exitInterrupted is the conventional status after Ctrl-C.
+	exitInterrupted = 130
 )
 
 const usage = `qac runs end to end tests for command line tools.
@@ -37,14 +43,21 @@ Options:
   -v, --version     print the version
   -h, --help        print this help
 
-Exit status: 0 success, 1 wrong usage or invalid plan, 2 failed tests.
+Exit status: 0 success, 1 wrong usage or invalid plan, 2 failed tests,
+130 interrupted.
 `
 
 // version is set at build time with -ldflags; otherwise the module version is used.
 var version = ""
 
 func main() {
-	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	go func() {
+		<-ctx.Done()
+		// Teardowns are running: a second signal terminates immediately.
+		stop()
+	}()
+	os.Exit(run(ctx, os.Args[1:], os.Stdout, os.Stderr))
 }
 
 // tagList is a flag accepting comma separated values, also repeated.
@@ -131,9 +144,9 @@ func (c config) runOptions() []qac.RunOption {
 	return opts
 }
 
-func run(args []string, stdout, stderr io.Writer) int {
+func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	c, err := parseArgs(args)
-	if errors.Is(err, flag.ErrHelp) {
+	if errors.Is(err, flag.ErrHelp) || (len(args) == 1 && args[0] == "help") {
 		fmt.Fprint(stdout, usage)
 		return exitOK
 	}
@@ -148,16 +161,18 @@ func run(args []string, stdout, stderr io.Writer) int {
 	if c.debug {
 		os.Setenv("QAC_VERBOSE", "1")
 	}
-	invalid, failed := false, false
-	for _, path := range c.plans {
-		plan, err := qac.LoadFile(path)
-		if err != nil {
-			fmt.Fprintf(stderr, "qac: %v\n", err)
-			invalid = true
-			continue
-		}
-		if !c.runPlan(path, plan, stdout, stderr) {
+	plans, invalid := c.loadPlans(stderr)
+	if len(c.tags) > 0 && len(plans) > 0 && !anyTagged(plans, c.tags) {
+		fmt.Fprintf(stderr, "qac: no spec with tags: %s\n", c.tags.String())
+		return exitError
+	}
+	failed := false
+	for _, p := range plans {
+		if !c.runPlan(ctx, p.path, p.plan, stdout, stderr) {
 			failed = true
+		}
+		if ctx.Err() != nil {
+			return exitInterrupted
 		}
 	}
 	switch {
@@ -169,10 +184,47 @@ func run(args []string, stdout, stderr io.Writer) int {
 	return exitOK
 }
 
+type loadedPlan struct {
+	path string
+	plan qac.TestPlan
+}
+
+// loadPlans returns the valid plans and whether there are invalid ones.
+func (c config) loadPlans(stderr io.Writer) (plans []loadedPlan, invalid bool) {
+	for _, path := range c.plans {
+		plan, err := qac.LoadFile(path)
+		if err == nil && len(plan.Specs) == 0 {
+			err = fmt.Errorf("plan %s has no specs", path)
+		}
+		if err != nil {
+			fmt.Fprintf(stderr, "qac: %v\n", err)
+			invalid = true
+			continue
+		}
+		plans = append(plans, loadedPlan{path, plan})
+	}
+	return plans, invalid
+}
+
+// anyTagged returns whether at least one spec has one of the tags: a mistyped
+// tag must not look like a success.
+func anyTagged(plans []loadedPlan, tags []string) bool {
+	for _, p := range plans {
+		for _, spec := range p.plan.Specs {
+			for _, tag := range tags {
+				if slices.Contains(spec.Tags, tag) {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
 // runPlan executes, validates or lists a single plan and returns whether it succeeded.
-func (c config) runPlan(path string, plan qac.TestPlan, stdout, stderr io.Writer) bool {
+func (c config) runPlan(ctx context.Context, path string, plan qac.TestPlan, stdout, stderr io.Writer) bool {
 	launcher := qac.NewLauncher()
-	opts := c.runOptions()
+	opts := append(c.runOptions(), qac.WithContext(ctx))
 	if c.list {
 		for _, name := range launcher.ListSpecs(plan, opts...) {
 			fmt.Fprintln(stdout, name)

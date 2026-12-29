@@ -1,6 +1,10 @@
 package qac
 
 import (
+	"bytes"
+	"errors"
+	"fmt"
+	"io"
 	"os"
 	"reflect"
 	"regexp"
@@ -57,8 +61,14 @@ func expand(s string, vars map[string]string, active []string) string {
 // parseYAML parses src into a node tree, keeping the placeholders in the values.
 func parseYAML(src []byte) (*yaml.Node, error) {
 	protected := placeholder.ReplaceAll(src, []byte(placeholderOpen+"${1}"+placeholderClose))
-	var doc yaml.Node
-	if err := yaml.Unmarshal(protected, &doc); err != nil {
+	var doc, extra yaml.Node
+	dec := yaml.NewDecoder(bytes.NewReader(protected))
+	if err := dec.Decode(&doc); err != nil && !errors.Is(err, io.EOF) {
+		return nil, err
+	}
+	if err := dec.Decode(&extra); err == nil {
+		return nil, fmt.Errorf("line %d: a plan must be a single YAML document", extra.Line)
+	} else if !errors.Is(err, io.EOF) {
 		return nil, err
 	}
 	restore := strings.NewReplacer(placeholderOpen, "${", placeholderClose, "}")

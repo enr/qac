@@ -1,5 +1,7 @@
 package qac
 
+import "context"
+
 // RunOption configures a single Execute or ExecuteFile call.
 type RunOption func(*runConfig)
 
@@ -7,10 +9,11 @@ type runConfig struct {
 	withTags []string
 	skipTags []string
 	failFast bool
+	ctx      context.Context
 }
 
 func applyOptions(opts []RunOption) runConfig {
-	cfg := runConfig{}
+	cfg := runConfig{ctx: context.Background()}
 	for _, o := range opts {
 		o(&cfg)
 	}
@@ -38,5 +41,14 @@ func SkipTags(tags ...string) RunOption {
 func FailFast() RunOption {
 	return func(c *runConfig) {
 		c.failFast = true
+	}
+}
+
+// WithContext makes the execution stop when ctx is cancelled: the running
+// command is killed and no other spec is started, while teardowns still run.
+// The interruption is reported as an error.
+func WithContext(ctx context.Context) RunOption {
+	return func(c *runConfig) {
+		c.ctx = ctx
 	}
 }

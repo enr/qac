@@ -127,7 +127,12 @@ func (a *DirectoryAssertion) verifyContainsExactly(actualPath string, files []st
 
 func (a *DirectoryAssertion) files(dir string) ([]string, error) {
 	aa := []string{}
-	err := filepath.Walk(dir, func(path string, f os.FileInfo, err error) error {
+	// Walk does not follow symbolic links, not even the starting one.
+	dir, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return nil, err
+	}
+	err = filepath.Walk(dir, func(path string, f os.FileInfo, err error) error {
 		if err != nil {
 			return err
 		}

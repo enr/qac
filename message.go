@@ -3,7 +3,9 @@ package qac
 import (
 	"fmt"
 	"os"
+	"sort"
 	"strings"
+	"unicode/utf8"
 )
 
 const (
@@ -17,7 +19,7 @@ func snippet(s string) string {
 	}
 	nLines := strings.Count(s, "\n") + 1
 	return fmt.Sprintf("%s\n[...%d chars, %d lines; set QAC_VERBOSE=1 for full output]",
-		s[:snippetMaxLen], len(s), nLines)
+		truncate(s, snippetMaxLen), len(s), nLines)
 }
 
 func snippetTail(s string) string {
@@ -25,7 +27,7 @@ func snippetTail(s string) string {
 		return s
 	}
 	nLines := strings.Count(s, "\n") + 1
-	tail := s[len(s)-snippetMaxLen:]
+	tail := strings.ToValidUTF8(s[len(s)-snippetMaxLen:], "")
 	return fmt.Sprintf("[...%d chars, %d lines; last %d bytes]\n%s",
 		len(s), nLines, snippetMaxLen, tail)
 }
@@ -83,7 +85,7 @@ func contextWindow(lines []string, center int) string {
 	for i := from; i <= to; i++ {
 		line := lines[i]
 		if len(line) > 120 {
-			line = line[:117] + "..."
+			line = truncate(line, 117) + "..."
 		}
 		fmt.Fprintf(&sb, "\n    %d: %s", i+1, line)
 	}
@@ -110,12 +112,21 @@ func bestMatchLine(lines []string, target string) int {
 // prefixOverlap returns the length of the longest prefix of needle that
 // appears as a substring of haystack.
 func prefixOverlap(needle, haystack string) int {
-	for l := len(needle); l > 0; l-- {
-		if strings.Contains(haystack, needle[:l]) {
-			return l
-		}
+	// If a prefix is contained, so are all the shorter ones.
+	return sort.Search(len(needle), func(l int) bool {
+		return !strings.Contains(haystack, needle[:l+1])
+	})
+}
+
+// truncate returns at most the first n bytes of s, without splitting a character.
+func truncate(s string, n int) string {
+	if len(s) <= n {
+		return s
 	}
-	return 0
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n]
 }
 
 func firstLine(s string) string {

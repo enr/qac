@@ -22,7 +22,9 @@ func (a *StatusAssertion) verify(context planContext) AssertionResult {
 		commandErrorIsAcceptable = true
 	}
 	if a.LessThan != nil {
-		if commandResult.exitCode >= *a.LessThan {
+		if commandResult.exitCode < 0 {
+			result.addErrorf(`exit code expected LT %d but the command was terminated: %v`, *a.LessThan, commandResult.err)
+		} else if commandResult.exitCode >= *a.LessThan {
 			result.addErrorf(`exit code expected LT %d got %d`, *a.LessThan, commandResult.exitCode)
 		}
 		commandErrorIsAcceptable = true

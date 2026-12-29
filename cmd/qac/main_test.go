@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -31,6 +32,9 @@ func TestRun(t *testing.T) {
 		{"unknown option", []string{"--nope", ok}, 1, "", "-nope"},
 		{"unknown option after file", []string{ok, "--nope"}, 1, "", "-nope"},
 		{"empty tags", []string{"--tags", "", ok}, 1, "", "no tag"},
+		{"unknown tag", []string{"--tags", "nope", ok}, 1, "", "no spec with tags: nope"},
+		{"plan without specs", []string{"testdata/empty.yaml"}, 1, "", "has no specs"},
+		{"help command", []string{"help"}, 0, "Usage:", ""},
 		{"quiet success", []string{"-q", ok}, 0, "", ""},
 		{"quiet failure", []string{"--quiet", ko}, 2, "", "[wrong] stdout"},
 		{"tags", []string{"--tags", "fast", ok}, 0, "1/2 specs passed (1 skipped)", ""},
@@ -45,7 +49,7 @@ func TestRun(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			var stdout, stderr bytes.Buffer
-			if exit := run(tt.args, &stdout, &stderr); exit != tt.exit {
+			if exit := run(context.Background(), tt.args, &stdout, &stderr); exit != tt.exit {
 				t.Errorf("exit: got %d, want %d", exit, tt.exit)
 			}
 			checkOutput(t, "stdout", stdout.String(), tt.stdout)

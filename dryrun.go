@@ -1,6 +1,7 @@
 package qac
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"regexp"
@@ -76,7 +77,11 @@ func (l *Launcher) dryRunPlan(plan TestPlan, basedir string, cfg runConfig) *Tes
 		}
 
 		// Validate the spec command itself.
-		if err := validateCommand(spec.Command); err != nil {
+		err := validateCommand(spec.Command)
+		if err == nil && spec.Command.Cli == "" && spec.Command.Exe == "" {
+			err = errors.New("no command specified")
+		}
+		if err != nil {
 			report.addEntryAsError(phase, asConfigError(err))
 			report.closeBlock(phase, 0)
 			continue
@@ -182,17 +187,24 @@ func validateExpectations(e Expectations) []error {
 	return errs
 }
 
-// executionOrder returns the names of the specs in declaration order, or sorted
-// by name when the plan has been built from a plain map.
+// executionOrder returns the names of the specs in declaration order, followed
+// by the ones directly added to the Specs map, sorted by name.
 func (tp TestPlan) executionOrder() []string {
-	if len(tp.specOrder) > 0 {
-		return tp.specOrder
-	}
 	order := make([]string, 0, len(tp.Specs))
-	for key := range tp.Specs {
-		order = append(order, key)
+	declared := make(map[string]bool, len(tp.specOrder))
+	for _, key := range tp.specOrder {
+		if _, exists := tp.Specs[key]; exists && !declared[key] {
+			declared[key] = true
+			order = append(order, key)
+		}
 	}
-	sort.Strings(order)
+	added := len(order)
+	for key := range tp.Specs {
+		if !declared[key] {
+			order = append(order, key)
+		}
+	}
+	sort.Strings(order[added:])
 	return order
 }
 
