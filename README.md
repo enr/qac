@@ -132,9 +132,32 @@ files.
 | `--fail-fast` | Stop a plan after its first failed spec |
 | `--dry-run` | Validate the plans without executing any command |
 | `--list` | Print the names of the specs that would run |
-| `-q`, `--quiet` | Print only the errors |
+| `--color when` | Use colors: `auto` (default), `always`, `never` |
+| `-q`, `--quiet` | Print only the errors, on the standard error |
 | `-D`, `--debug` | Print the full output in error messages |
 | `-v`, `--version` | Print the version |
+
+The results are printed as soon as each spec ends. For a failed spec they include
+the command and its output:
+
+```
+plan.yaml
+  ✓ version 2ms
+  ✗ config 3ms
+      $ mytool config
+      stdout: not equal to the expected text, first difference at line 2
+        expected: "port: 8080"
+        actual:   "port: 8081"
+  - slow skipped
+
+Failures:
+  ✗ plan.yaml › config
+
+1 passed, 1 failed, 1 skipped (6ms)
+```
+
+On a terminal the output is colored, unless `NO_COLOR` is set, and shows the
+running spec. Elsewhere it is plain text.
 
 The exit status is `0` on success, `1` on wrong usage or invalid plan and `2`
 when at least one plan failed. A plan without specs, or a tag that matches no
@@ -298,7 +321,7 @@ by a signal does not satisfy `less_than`.
 ### Preconditions
 
 Preconditions are checked before the plan (or spec) runs. If any check fails,
-the plan stops (or the spec is skipped). Preconditions do not affect teardown.
+the plan stops (or the spec fails without running its command). Preconditions do not affect teardown.
 
 ```yaml
 preconditions:
@@ -515,6 +538,15 @@ Note: `timeout` (under `command`) stops the process when the limit is reached;
 the spec if it took too long.
 
 ## Working with the report
+
+To follow a long plan, `WithProgress` sets functions called when a spec starts and
+when each block of the report is complete:
+
+```go
+launcher.Execute(plan, qac.WithProgress(qac.Progress{
+  BlockDone: func(b *qac.ReportBlock) { fmt.Println(b.Phase(), b.Failed()) },
+}))
+```
 
 `Execute` and `ExecuteFile` return a `*TestExecutionReport`. Three convenience
 methods cover the most common test-integration patterns.

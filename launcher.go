@@ -148,6 +148,15 @@ func (l *Launcher) execute(plan TestPlan, context planContext, cfg runConfig) *T
 	if cfg.ctx.Done() != nil {
 		context.ctx = cfg.ctx
 	}
+	notified := 0
+	notify := func() {
+		for ; notified < len(report.blocks); notified++ {
+			if cfg.progress.BlockDone != nil {
+				cfg.progress.BlockDone(report.blocks[notified])
+			}
+		}
+	}
+	defer notify() // after the teardown
 
 	// Plan teardown always runs at the end, even if preconditions, setup or specs fail.
 	if len(plan.Teardown) > 0 {
@@ -168,6 +177,7 @@ func (l *Launcher) execute(plan TestPlan, context planContext, cfg runConfig) *T
 		}
 	}
 
+	notify()
 	order := plan.executionOrder()
 	numSpecs := len(order)
 	for i, key := range order {
@@ -178,20 +188,26 @@ func (l *Launcher) execute(plan TestPlan, context planContext, cfg runConfig) *T
 		spec.id = key
 		phase := specPhase(spec)
 		start := time.Now()
-		report.openBlock(phase, i+1, numSpecs, start)
+		block := report.openBlock(phase, i+1, numSpecs, start)
 		skipped := false
 		if reason := tagSkipReason(spec, cfg); reason != "" {
 			report.addEntrySkipped(phase, reason)
 			skipped = true
 		} else {
 			context.currentSpec = spec
+			block.name = key
+			if cfg.progress.SpecStarted != nil {
+				cfg.progress.SpecStarted(block)
+			}
 			l.executeSpecWithRetries(context, report)
 		}
 		report.closeBlock(phase, time.Since(start))
-		if cfg.failFast && !skipped {
-			if b, ok := report.blockIndex[phase]; ok && b.Failed() {
-				break
-			}
+		for _, b := range report.blocks[notified:] {
+			b.name = key
+		}
+		notify()
+		if cfg.failFast && !skipped && block.Failed() {
+			break
 		}
 	}
 	if context.interrupted() {
@@ -269,11 +285,19 @@ func (l *Launcher) runCommands(commands []Command, phase string, ctx planContext
 	return allOk
 }
 
+// phaseMark distinguishes the phases of the specs, whose names are chosen by the
+// user, from the ones of the plan such as "setup". It is not part of the label.
+const phaseMark = "\x00"
+
+func phaseLabel(phase string) string {
+	return strings.ReplaceAll(phase, phaseMark, "")
+}
+
 func specPhase(spec Spec) string {
 	if spec.Description != "" {
-		return spec.ID() + " : " + spec.Description
+		return phaseMark + spec.ID() + " : " + spec.Description
 	}
-	return spec.ID()
+	return phaseMark + spec.ID()
 }
 
 // executeSpecWithRetries runs executeSpec up to spec.Retries+1 times.
@@ -313,8 +337,9 @@ func (l *Launcher) executeSpecWithRetries(ctx planContext, report *TestExecution
 		if !failed || isLast {
 			for _, b := range tmp.Blocks() {
 				for _, e := range b.entries {
-					report.addEntry(b.phase, e)
+					report.addEntry(b.key, e)
 				}
+				report.setOutput(b.key, b.stdout, b.stderr)
 			}
 			if attempt > 1 && !failed {
 				report.addEntryInfo(phase, fmt.Sprintf("passed on attempt %d of %d", attempt, maxAttempts))
@@ -345,7 +370,7 @@ func (l *Launcher) verifyPreconditions(preconditions Preconditions, context plan
 	fa := preconditions.FileSystemAssertions
 	phase := `preconditions`
 	if context.currentSpec.ID() != "" {
-		phase = fmt.Sprintf(`%s preconditions`, context.currentSpec.ID())
+		phase = phaseMark + context.currentSpec.ID() + phaseMark + " preconditions"
 	}
 	failed := 0
 	total := len(fa)
@@ -379,16 +404,17 @@ func (l *Launcher) executeSpec(context planContext, report *TestExecutionReport)
 	preconditions := spec.Preconditions
 	proceed, _, _ := l.verifyPreconditions(preconditions, context, report)
 	if !proceed {
-		report.addEntrySkipped(phase, "skipped: preconditions not met")
+		// The details are in the preconditions block.
+		report.addEntryAsError(phase, asInfraError(fmt.Errorf("preconditions not met, command not executed")))
 		return
 	}
 	// Spec teardown always runs from this point on, even if setup or the command fail.
 	if len(spec.Teardown) > 0 {
-		defer l.runCommands(spec.Teardown, phase+" teardown", context.uninterruptible(), report, false)
+		defer l.runCommands(spec.Teardown, phase+phaseMark+" teardown", context.uninterruptible(), report, false)
 	}
 	// Spec setup: run before the command; stop (but not teardown) on first failure.
 	if len(spec.Setup) > 0 {
-		if !l.runCommands(spec.Setup, phase+" setup", context, report, true) {
+		if !l.runCommands(spec.Setup, phase+phaseMark+" setup", context, report, true) {
 			// The details are in the setup block: mark the spec itself as failed so
 			// that retries, FailFast and FailedSpecs take it into account.
 			report.addEntryAsError(phase, asInfraError(fmt.Errorf("setup failed, command not executed")))
@@ -421,6 +447,7 @@ func (l *Launcher) executeSpec(context planContext, report *TestExecutionReport)
 	cmdStart := time.Now()
 	context.commandResult = l.run(command, context)
 	context.commandResult.duration = time.Since(cmdStart)
+	defer report.setOutput(phase, context.commandResult.stdout, context.commandResult.stderr)
 	if context.commandResult.timedOut {
 		report.addEntryTimedOut(phase, command.Timeout)
 		return

@@ -67,7 +67,11 @@ func (r *ReportEntry) Kind() ReportEntryType {
 
 // ReportBlock is an aggregate of report entries classified on the phase.
 type ReportBlock struct {
+	key       string // unique, see phaseMark
 	phase     string
+	name      string
+	stdout    string
+	stderr    string
 	index     int // 1-based ordinal among specs; 0 for non-spec blocks
 	total     int
 	startedAt time.Time
@@ -77,6 +81,17 @@ type ReportBlock struct {
 
 // Phase returns the phase of a block.
 func (r *ReportBlock) Phase() string { return r.phase }
+
+// SpecName returns the name of the spec the block belongs to, empty for the
+// blocks of the plan. The setup, teardown and preconditions of a spec have their
+// own blocks, with Index 0, only when there is something to report.
+func (r *ReportBlock) SpecName() string { return r.name }
+
+// Stdout returns the standard output of the command of the spec.
+func (r *ReportBlock) Stdout() string { return r.stdout }
+
+// Stderr returns the standard error of the command of the spec.
+func (r *ReportBlock) Stderr() string { return r.stderr }
 
 // Entries returns the entries of a block.
 func (r *ReportBlock) Entries() []ReportEntry { return r.entries }
@@ -187,7 +202,7 @@ func (r *TestExecutionReport) addEntry(phase string, entry ReportEntry) {
 		b.entries = append(b.entries, entry)
 		return
 	}
-	b := &ReportBlock{phase: phase, entries: []ReportEntry{entry}}
+	b := &ReportBlock{key: phase, phase: phaseLabel(phase), entries: []ReportEntry{entry}}
 	r.blocks = append(r.blocks, b)
 	r.ensureIndex()[phase] = b
 }
@@ -201,16 +216,23 @@ func (r *TestExecutionReport) ensureIndex() map[string]*ReportBlock {
 
 // openBlock pre-creates a numbered spec block before execution begins,
 // so index/total/startedAt are available even if the block ends up with no entries.
-func (r *TestExecutionReport) openBlock(phase string, index, total int, startedAt time.Time) {
+func (r *TestExecutionReport) openBlock(phase string, index, total int, startedAt time.Time) *ReportBlock {
 	if b, ok := r.blockIndex[phase]; ok {
 		b.index = index
 		b.total = total
 		b.startedAt = startedAt
-		return
+		return b
 	}
-	b := &ReportBlock{phase: phase, index: index, total: total, startedAt: startedAt}
+	b := &ReportBlock{key: phase, phase: phaseLabel(phase), index: index, total: total, startedAt: startedAt}
 	r.blocks = append(r.blocks, b)
 	r.ensureIndex()[phase] = b
+	return b
+}
+
+func (r *TestExecutionReport) setOutput(phase, stdout, stderr string) {
+	if b, ok := r.blockIndex[phase]; ok {
+		b.stdout, b.stderr = stdout, stderr
+	}
 }
 
 // closeBlock stamps the duration onto the block once execution is done.

@@ -12,6 +12,8 @@ Plans that passed with 0.5.0 may fail, because some checks were silently ignored
 - An invalid `timeout`, two specs with the same name, an `fs` entry without
   `file` or `directory`, a `file` that is a directory and a file with more than
   one YAML document are errors.
+- A spec whose preconditions are not met is reported as failed instead of skipped,
+  and is subject to `retries` and `FailFast`.
 - A spec whose setup fails is reported as failed instead of skipped, and is
   subject to `retries` and `FailFast`.
 - Variables are replaced after parsing the YAML, so their values cannot alter the
@@ -26,6 +28,8 @@ Plans that passed with 0.5.0 may fail, because some checks were silently ignored
 
 - The `qac` command, previously in [qac-cli](https://github.com/enr/qac-cli).
 - `LoadFile`, `NewWriterReporter`, `NotEmpty` and `WithContext`.
+- `WithProgress`, to follow the execution of a plan, and `SpecName`, `Stdout` and
+  `Stderr` in `ReportBlock`.
 - Variables in plans built in Go.
 - YAML anchors shared by different specs.
 - `DryRun` validates timeouts, durations, regular expressions, `fs` entries and
@@ -33,6 +37,9 @@ Plans that passed with 0.5.0 may fail, because some checks were silently ignored
 
 ### Fixed
 
+- Results of a spec mixed with those of a phase with the same name, such as
+  `setup`.
+- Failures of `equals_to` show the first difference.
 - A timeout kills the whole process tree.
 - Absolute paths and CRLF output on Windows.
 - Comparison of files with very long lines.

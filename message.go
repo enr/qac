@@ -70,6 +70,31 @@ func contextHintTail(text string) string {
 	return contextWindow(lines, len(lines)-1)
 }
 
+// differenceHint describes the first difference between two texts; quotes make
+// spaces and control characters visible.
+func differenceHint(actual, expected string) string {
+	a, e := strings.Split(actual, "\n"), strings.Split(expected, "\n")
+	i := 0
+	for i < len(a) && i < len(e) && a[i] == e[i] {
+		i++
+	}
+	line := func(lines []string) string {
+		if i >= len(lines) {
+			return "(end of text)"
+		}
+		return fmt.Sprintf("%q", snippet(lines[i]))
+	}
+	hint := "not equal to the expected text"
+	if len(a) > 1 || len(e) > 1 {
+		hint += fmt.Sprintf(", first difference at line %d", i+1)
+	}
+	hint += fmt.Sprintf("\n  expected: %s\n  actual:   %s", line(e), line(a))
+	if os.Getenv("QAC_VERBOSE") != "" {
+		hint += fmt.Sprintf("\nfull expected text:\n%s\nfull actual text:\n%s", expected, actual)
+	}
+	return hint
+}
+
 func contextWindow(lines []string, center int) string {
 	n := len(lines)
 	from := center - contextRadius

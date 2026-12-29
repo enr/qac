@@ -39,7 +39,7 @@ func (a *OutputAssertion) verifyEquals(out string, context planContext, result *
 	if a.EqualsTo != "" {
 		et := normalizeOutput(a.EqualsTo)
 		if out != et {
-			result.addErrorf("%s: actual\n%s\nnot equal to:\n%s", a.id, snippet(out), snippet(et))
+			result.addErrorf("%s: %s", a.id, differenceHint(out, et))
 		}
 	}
 	if a.EqualsToFile != "" {
@@ -55,7 +55,7 @@ func (a *OutputAssertion) verifyEquals(out string, context planContext, result *
 		}
 		t := normalizeOutput(string(content))
 		if out != t {
-			result.addErrorf("%s: actual\n%s\nnot equal to:\n%s", a.id, snippet(out), snippet(t))
+			result.addErrorf("%s: %s", a.id, differenceHint(out, t))
 		}
 	}
 	return true

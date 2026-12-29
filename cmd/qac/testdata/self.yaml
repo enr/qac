@@ -24,7 +24,7 @@ specs:
         equals_to: 0
       output:
         stdout:
-          contains_all: ["2/2 specs passed"]
+          contains_all: ["2 passed"]
         stderr:
           is_empty: true
   failure:
@@ -36,9 +36,9 @@ specs:
         equals_to: 2
       output:
         stdout:
-          contains_all: ["KO", "1/2 specs passed"]
+          contains_all: ["✗ wrong", "1 passed, 1 failed"]
         stderr:
-          contains_all: ["plan ko.yaml failed"]
+          is_empty: true
   unknown-option:
     command:
       exe: ${env.QAC_BIN}
