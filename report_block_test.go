@@ -148,8 +148,8 @@ func TestPlanPreconditionFailure_MessageFormat(t *testing.T) {
 	}
 }
 
-func TestSkippedSpecBlockStatus(t *testing.T) {
-	// A spec whose precondition requires a file that doesn't exist → SKIP
+func TestUnmetPreconditionsBlockStatus(t *testing.T) {
+	// A spec whose precondition requires a file that doesn't exist → KO
 	plan := TestPlan{
 		Specs: map[string]Spec{
 			"needs-file": {
@@ -169,8 +169,8 @@ func TestSkippedSpecBlockStatus(t *testing.T) {
 
 	for _, b := range report.Blocks() {
 		if b.Phase() == "needs-file" {
-			if blockStatus(b) != "SKIP" {
-				t.Errorf("expected SKIP for block with failed precondition, got %q", blockStatus(b))
+			if blockStatus(b) != "KO" {
+				t.Errorf("expected KO for block with failed precondition, got %q", blockStatus(b))
 			}
 			return
 		}

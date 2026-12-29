@@ -3,7 +3,9 @@ package qac
 import (
 	"fmt"
 	"os"
+	"sort"
 	"strings"
+	"unicode/utf8"
 )
 
 const (
@@ -17,7 +19,7 @@ func snippet(s string) string {
 	}
 	nLines := strings.Count(s, "\n") + 1
 	return fmt.Sprintf("%s\n[...%d chars, %d lines; set QAC_VERBOSE=1 for full output]",
-		s[:snippetMaxLen], len(s), nLines)
+		truncate(s, snippetMaxLen), len(s), nLines)
 }
 
 func snippetTail(s string) string {
@@ -25,7 +27,7 @@ func snippetTail(s string) string {
 		return s
 	}
 	nLines := strings.Count(s, "\n") + 1
-	tail := s[len(s)-snippetMaxLen:]
+	tail := strings.ToValidUTF8(s[len(s)-snippetMaxLen:], "")
 	return fmt.Sprintf("[...%d chars, %d lines; last %d bytes]\n%s",
 		len(s), nLines, snippetMaxLen, tail)
 }
@@ -68,6 +70,31 @@ func contextHintTail(text string) string {
 	return contextWindow(lines, len(lines)-1)
 }
 
+// differenceHint describes the first difference between two texts; quotes make
+// spaces and control characters visible.
+func differenceHint(actual, expected string) string {
+	a, e := strings.Split(actual, "\n"), strings.Split(expected, "\n")
+	i := 0
+	for i < len(a) && i < len(e) && a[i] == e[i] {
+		i++
+	}
+	line := func(lines []string) string {
+		if i >= len(lines) {
+			return "(end of text)"
+		}
+		return fmt.Sprintf("%q", snippet(lines[i]))
+	}
+	hint := "not equal to the expected text"
+	if len(a) > 1 || len(e) > 1 {
+		hint += fmt.Sprintf(", first difference at line %d", i+1)
+	}
+	hint += fmt.Sprintf("\n  expected: %s\n  actual:   %s", line(e), line(a))
+	if os.Getenv("QAC_VERBOSE") != "" {
+		hint += fmt.Sprintf("\nfull expected text:\n%s\nfull actual text:\n%s", expected, actual)
+	}
+	return hint
+}
+
 func contextWindow(lines []string, center int) string {
 	n := len(lines)
 	from := center - contextRadius
@@ -83,7 +110,7 @@ func contextWindow(lines []string, center int) string {
 	for i := from; i <= to; i++ {
 		line := lines[i]
 		if len(line) > 120 {
-			line = line[:117] + "..."
+			line = truncate(line, 117) + "..."
 		}
 		fmt.Fprintf(&sb, "\n    %d: %s", i+1, line)
 	}
@@ -110,12 +137,21 @@ func bestMatchLine(lines []string, target string) int {
 // prefixOverlap returns the length of the longest prefix of needle that
 // appears as a substring of haystack.
 func prefixOverlap(needle, haystack string) int {
-	for l := len(needle); l > 0; l-- {
-		if strings.Contains(haystack, needle[:l]) {
-			return l
-		}
+	// If a prefix is contained, so are all the shorter ones.
+	return sort.Search(len(needle), func(l int) bool {
+		return !strings.Contains(haystack, needle[:l+1])
+	})
+}
+
+// truncate returns at most the first n bytes of s, without splitting a character.
+func truncate(s string, n int) string {
+	if len(s) <= n {
+		return s
 	}
-	return 0
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n]
 }
 
 func firstLine(s string) string {

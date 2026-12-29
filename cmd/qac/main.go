@@ -2,13 +2,17 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"runtime/debug"
+	"slices"
 	"strings"
+	"syscall"
 
 	"github.com/enr/qac"
 )
@@ -19,6 +23,8 @@ const (
 	exitError
 	// exitPlanFailed means at least one plan was executed and failed.
 	exitPlanFailed
+	// exitInterrupted is the conventional status after Ctrl-C.
+	exitInterrupted = 130
 )
 
 const usage = `qac runs end to end tests for command line tools.
@@ -32,19 +38,27 @@ Options:
   --fail-fast       stop a plan after its first failed spec
   --dry-run         validate the plans without executing any command
   --list            print the names of the specs that would run
+  --color when      use colors: auto (default), always, never
   -q, --quiet       print only the errors
   -D, --debug       print the full output in error messages
   -v, --version     print the version
   -h, --help        print this help
 
-Exit status: 0 success, 1 wrong usage or invalid plan, 2 failed tests.
+Exit status: 0 success, 1 wrong usage or invalid plan, 2 failed tests,
+130 interrupted.
 `
 
 // version is set at build time with -ldflags; otherwise the module version is used.
 var version = ""
 
 func main() {
-	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	go func() {
+		<-ctx.Done()
+		// Teardowns are running: a second signal terminates immediately.
+		stop()
+	}()
+	os.Exit(run(ctx, os.Args[1:], os.Stdout, os.Stderr))
 }
 
 // tagList is a flag accepting comma separated values, also repeated.
@@ -69,6 +83,7 @@ type config struct {
 	failFast, dryRun, list bool
 	quiet, debug           bool
 	version                bool
+	color                  string
 	plans                  []string
 }
 
@@ -82,6 +97,7 @@ func parseArgs(args []string) (config, error) {
 	fs.BoolVar(&c.failFast, "fail-fast", false, "")
 	fs.BoolVar(&c.dryRun, "dry-run", false, "")
 	fs.BoolVar(&c.list, "list", false, "")
+	fs.StringVar(&c.color, "color", "auto", "")
 	for _, name := range []string{"q", "quiet"} {
 		fs.BoolVar(&c.quiet, name, false, "")
 	}
@@ -108,6 +124,9 @@ func parseArgs(args []string) (config, error) {
 	if c.version {
 		return c, nil
 	}
+	if !slices.Contains([]string{"auto", "always", "never"}, c.color) {
+		return c, fmt.Errorf("invalid value %q for --color: use auto, always or never", c.color)
+	}
 	if len(c.plans) == 0 {
 		return c, errors.New("missing file")
 	}
@@ -131,9 +150,9 @@ func (c config) runOptions() []qac.RunOption {
 	return opts
 }
 
-func run(args []string, stdout, stderr io.Writer) int {
+func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	c, err := parseArgs(args)
-	if errors.Is(err, flag.ErrHelp) {
+	if errors.Is(err, flag.ErrHelp) || (len(args) == 1 && args[0] == "help") {
 		fmt.Fprint(stdout, usage)
 		return exitOK
 	}
@@ -148,19 +167,34 @@ func run(args []string, stdout, stderr io.Writer) int {
 	if c.debug {
 		os.Setenv("QAC_VERBOSE", "1")
 	}
-	invalid, failed := false, false
-	for _, path := range c.plans {
-		plan, err := qac.LoadFile(path)
-		if err != nil {
-			fmt.Fprintf(stderr, "qac: %v\n", err)
-			invalid = true
+	plans, invalid := c.loadPlans(stderr)
+	if len(c.tags) > 0 && len(plans) > 0 && !anyTagged(plans, c.tags) {
+		fmt.Fprintf(stderr, "qac: no spec with tags: %s\n", c.tags.String())
+		return exitError
+	}
+	out := newPrinter(stdout, c.color, c.debug)
+	out.dryRun = c.dryRun
+	failed := false
+	for _, p := range plans {
+		if c.list {
+			for _, name := range qac.NewLauncher().ListSpecs(p.plan, c.runOptions()...) {
+				fmt.Fprintln(stdout, name)
+			}
 			continue
 		}
-		if !c.runPlan(path, plan, stdout, stderr) {
+		if !c.runPlan(ctx, p, out, stderr) {
 			failed = true
 		}
+		if ctx.Err() != nil {
+			break
+		}
+	}
+	if !c.quiet && !c.list && !c.dryRun {
+		out.summary()
 	}
 	switch {
+	case ctx.Err() != nil:
+		return exitInterrupted
 	case invalid:
 		return exitError
 	case failed:
@@ -169,40 +203,66 @@ func run(args []string, stdout, stderr io.Writer) int {
 	return exitOK
 }
 
-// runPlan executes, validates or lists a single plan and returns whether it succeeded.
-func (c config) runPlan(path string, plan qac.TestPlan, stdout, stderr io.Writer) bool {
-	launcher := qac.NewLauncher()
-	opts := c.runOptions()
-	if c.list {
-		for _, name := range launcher.ListSpecs(plan, opts...) {
-			fmt.Fprintln(stdout, name)
+type loadedPlan struct {
+	path string
+	plan qac.TestPlan
+}
+
+// loadPlans returns the valid plans and whether there are invalid ones.
+func (c config) loadPlans(stderr io.Writer) (plans []loadedPlan, invalid bool) {
+	for _, path := range c.plans {
+		plan, err := qac.LoadFile(path)
+		if err == nil && len(plan.Specs) == 0 {
+			err = fmt.Errorf("plan %s has no specs", path)
 		}
-		return true
+		if err != nil {
+			fmt.Fprintf(stderr, "qac: %v\n", err)
+			invalid = true
+			continue
+		}
+		plans = append(plans, loadedPlan{path, plan})
+	}
+	return plans, invalid
+}
+
+// anyTagged returns whether at least one spec has one of the tags: a mistyped
+// tag must not look like a success.
+func anyTagged(plans []loadedPlan, tags []string) bool {
+	for _, p := range plans {
+		for _, spec := range p.plan.Specs {
+			for _, tag := range tags {
+				if slices.Contains(spec.Tags, tag) {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+// runPlan executes or validates a single plan and returns whether it succeeded.
+func (c config) runPlan(ctx context.Context, p loadedPlan, out *printer, stderr io.Writer) bool {
+	launcher := qac.NewLauncher()
+	opts := append(c.runOptions(), qac.WithContext(ctx))
+	if !c.quiet {
+		out.planStarted(p)
+		opts = append(opts, qac.WithProgress(qac.Progress{SpecStarted: out.specStarted, BlockDone: out.blockDone}))
 	}
 	var report *qac.TestExecutionReport
 	if c.dryRun {
-		report = launcher.DryRun(plan, opts...)
+		report = launcher.DryRun(p.plan, opts...)
+		if !c.quiet {
+			for _, block := range report.Blocks() {
+				out.blockDone(block)
+			}
+		}
 	} else {
-		report = launcher.Execute(plan, opts...)
+		report = launcher.Execute(p.plan, opts...)
 	}
 	if c.quiet {
 		printErrors(stderr, report)
-	} else {
-		if len(c.plans) > 1 {
-			fmt.Fprintf(stdout, "=== %s\n", path)
-		}
-		if err := qac.NewWriterReporter(stdout).Publish(report); err != nil {
-			fmt.Fprintf(stderr, "qac: %v\n", err)
-		}
-		if !c.dryRun {
-			fmt.Fprintln(stdout, report.Summary())
-		}
 	}
-	if !report.Success() {
-		fmt.Fprintf(stderr, "qac: plan %s failed: %d errors\n", path, len(report.AllErrors()))
-		return false
-	}
-	return true
+	return report.Success()
 }
 
 func printErrors(w io.Writer, report *qac.TestExecutionReport) {

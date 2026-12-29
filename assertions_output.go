@@ -16,7 +16,7 @@ func (a *OutputAssertion) verify(context planContext) AssertionResult {
 	if a.id == `stderr` {
 		out = context.commandResult.stderr
 	}
-	out = strings.TrimSpace(out)
+	out = normalizeOutput(out)
 	shouldBeEmpty := a.IsEmpty != nil && *a.IsEmpty
 	if shouldBeEmpty && out != "" {
 		result.addErrorf("%s: expected empty but got\n%s", a.id, snippet(out))
@@ -37,9 +37,9 @@ func (a *OutputAssertion) verify(context planContext) AssertionResult {
 // verifyEquals checks EqualsTo and EqualsToFile assertions. Returns false if a fatal infra error occurred.
 func (a *OutputAssertion) verifyEquals(out string, context planContext, result *AssertionResult) bool {
 	if a.EqualsTo != "" {
-		et := strings.TrimSpace(a.EqualsTo)
+		et := normalizeOutput(a.EqualsTo)
 		if out != et {
-			result.addErrorf("%s: actual\n%s\nnot equal to:\n%s", a.id, snippet(out), snippet(et))
+			result.addErrorf("%s: %s", a.id, differenceHint(out, et))
 		}
 	}
 	if a.EqualsToFile != "" {
@@ -53,9 +53,9 @@ func (a *OutputAssertion) verifyEquals(out string, context planContext, result *
 			result.addInfraError(fmt.Errorf("reading equals_to_file %q: %w", f, err))
 			return false
 		}
-		t := strings.TrimSpace(string(content))
+		t := normalizeOutput(string(content))
 		if out != t {
-			result.addErrorf("%s: actual\n%s\nnot equal to:\n%s", a.id, snippet(out), snippet(t))
+			result.addErrorf("%s: %s", a.id, differenceHint(out, t))
 		}
 	}
 	return true
@@ -97,7 +97,7 @@ func (a *OutputAssertion) verifyContains(out string, result *AssertionResult) {
 	if a.ContainsLine != "" {
 		found := false
 		for _, line := range outputLines(out) {
-			if line == a.ContainsLine {
+			if strings.TrimSpace(line) == strings.TrimSpace(a.ContainsLine) {
 				found = true
 				break
 			}
@@ -151,6 +151,12 @@ func (a *OutputAssertion) failContainsAny(out string) bool {
 		}
 	}
 	return fail
+}
+
+// normalizeOutput trims s and converts CRLF to LF, so that the same plan works
+// with the output of Windows commands.
+func normalizeOutput(s string) string {
+	return strings.TrimSpace(strings.ReplaceAll(s, "\r\n", "\n"))
 }
 
 // outputLines splits trimmed output into lines, returning nil for empty output.
