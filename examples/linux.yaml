@@ -64,7 +64,7 @@ specs:
           exists: false
   mkdir_ko:
     command:
-      exe: /usr/bin/mkdir
+      exe: mkdir
       args:
         - ../workdir/t/mkdir_ko/path/not/found/test
     expectations:
